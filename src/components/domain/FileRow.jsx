@@ -1,0 +1,5 @@
+import { Download, FileText, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
+import { formatDate, formatFileSize } from '@/lib/format';
+export function FileRow({ document, uploader, onDelete, onDownload }) { return <div className="flex items-center gap-3 border-b border-border py-3 last:border-0"><span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary"><FileText className="size-5" /></span><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{document.name}</p><p className="text-xs text-muted-foreground">{formatFileSize(document.fileSize)} · {formatDate(document.uploadedDate)}{uploader ? ` · ${uploader.name}` : ''}</p></div><Button variant="ghost" size="icon" aria-label={`Download ${document.name}`} onClick={onDownload}><Download className="size-4" /></Button>{onDelete && <Button variant="ghost" size="icon" aria-label={`Delete ${document.name}`} onClick={onDelete}><Trash2 className="size-4 text-danger" /></Button>}</div>; }
+export default FileRow;

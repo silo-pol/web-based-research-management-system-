@@ -1,0 +1,4 @@
+import { Card } from '@/components/ui/Card';
+import { cn } from '@/lib/cn';
+export function StatCard({ icon: Icon, label, value, delta, tone = 'primary', className }) { const tones = { primary: 'bg-primary-soft text-primary', accent: 'bg-accent-soft text-accent', success: 'bg-success-soft text-success', warning: 'bg-warning-soft text-warning', danger: 'bg-danger-soft text-danger', info: 'bg-info-soft text-info' }; return <Card className={cn('p-4 sm:p-5', className)}><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-medium text-muted-foreground">{label}</p><p className="mt-2 text-3xl font-bold tabular-nums text-foreground">{value}</p>{delta && <p className="mt-1 text-xs text-muted-foreground">{delta}</p>}</div>{Icon && <span className={cn('inline-flex size-10 items-center justify-center rounded-xl', tones[tone] ?? tones.primary)}><Icon className="size-5" aria-hidden="true" /></span>}</div></Card>; }
+export default StatCard;

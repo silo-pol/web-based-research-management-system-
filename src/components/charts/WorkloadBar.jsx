@@ -1,0 +1,5 @@
+import { useMemo } from 'react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { readChartTheme } from './ChartTheme';
+export function WorkloadBar({ data = [] }) { const theme = useMemo(readChartTheme, []); return <div className="h-72 w-full"><ResponsiveContainer width="100%" height="100%"><BarChart data={data} layout="vertical" margin={{ top: 8, right: 16, bottom: 8, left: 8 }}><CartesianGrid stroke={theme.grid} strokeDasharray="3 3" horizontal={false} /><XAxis type="number" tick={{ fill: theme.foreground, fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} /><YAxis type="category" dataKey="name" width={100} tick={{ fill: theme.foreground, fontSize: 11 }} axisLine={false} tickLine={false} /><Tooltip contentStyle={{ background: theme.surface, borderColor: theme.border, borderRadius: 12 }} /><Bar dataKey="projects" fill="#1d4ed8" radius={[0, 6, 6, 0]} /></BarChart></ResponsiveContainer></div>; }
+export default WorkloadBar;

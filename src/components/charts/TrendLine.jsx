@@ -1,0 +1,5 @@
+import { useMemo } from 'react';
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { readChartTheme } from './ChartTheme';
+export function TrendLine({ data = [] }) { const theme = useMemo(readChartTheme, []); return <div className="h-72 w-full"><ResponsiveContainer width="100%" height="100%"><LineChart data={data} margin={{ top: 12, right: 12, bottom: 0, left: -18 }}><CartesianGrid stroke={theme.grid} strokeDasharray="3 3" vertical={false} /><XAxis dataKey="month" tick={{ fill: theme.foreground, fontSize: 11 }} axisLine={false} tickLine={false} /><YAxis tick={{ fill: theme.foreground, fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} /><Tooltip contentStyle={{ background: theme.surface, borderColor: theme.border, borderRadius: 12 }} /><Line type="monotone" dataKey="submissions" stroke="#1d4ed8" strokeWidth={2.5} dot={{ r: 3 }} /><Line type="monotone" dataKey="approvals" stroke="#0d9488" strokeWidth={2.5} dot={{ r: 3 }} /></LineChart></ResponsiveContainer></div>; }
+export default TrendLine;
