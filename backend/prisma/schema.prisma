@@ -1,0 +1,681 @@
+// This is your Prisma schema file for ResearchHub.
+// Learn more about Prisma: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ================================================================
+// ENUMS
+// ================================================================
+
+enum Role {
+  student
+  advisor
+  examiner
+  admin
+  sysadmin
+}
+
+enum UserStatus {
+  Active
+  Inactive
+  Deleted
+}
+
+enum TitleStatus {
+  Pending
+  Approved
+  Revision_Required
+  Rejected
+}
+
+enum ProjectPhase {
+  Senior_I
+  Senior_II
+}
+
+enum ProjectStatus {
+  Draft
+  Proposed
+  Approved
+  In_Progress
+  Final_Submitted
+  Completed
+  Closed
+}
+
+enum ProposalStatus {
+  Draft
+  Submitted
+  Under_Review
+  Approved
+  Revision_Required
+  Rejected
+}
+
+enum ProgressStatus {
+  Submitted
+  Reviewed
+  Approved
+  Rejected
+}
+
+enum AssessmentStatus {
+  Draft
+  Submitted
+}
+
+enum NotificationType {
+  approval
+  revision
+  rejection
+  review
+  assignment
+  deadline
+  evaluation
+  message
+  system
+}
+
+enum AttendanceStatus {
+  Attended
+  Absent
+  Excused
+  Pending
+}
+
+enum MeetingStatus {
+  scheduled
+  active
+  ended
+  cancelled
+}
+
+enum PlagiarismStatus {
+  pending
+  processing
+  completed
+  failed
+}
+
+enum AuditAction {
+  LOGIN
+  LOGOUT
+  CREATE
+  UPDATE
+  DELETE
+  SUBMIT
+  APPROVE
+  REJECT
+  REVISE
+  ASSIGN
+  UPLOAD
+  EVALUATE
+  ACTIVATE
+  DEACTIVATE
+  EXPORT
+}
+
+enum EntityType {
+  User
+  Title
+  Project
+  Proposal
+  Document
+  ProgressReport
+  Feedback
+  Evaluation
+  Settings
+  Report
+  Session
+}
+
+// ================================================================
+// CORE ENTITIES
+// ================================================================
+
+model User {
+  id           String     @id @default(uuid())
+  name         String
+  email        String     @unique
+  password     String     // bcrypt hash
+  role         Role
+  department   String     @default("")
+  idNumber     String     @default("")
+  phone        String     @default("")
+  status       UserStatus @default(Active)
+  avatarColor  String     @default("#1d4ed8")
+  expertise    String[]   @default([])
+  capacity     Int?       // advisor max concurrent projects
+  preferences  Json       @default("{\"emailNotifications\":true,\"proposalUpdates\":true,\"deadlineReminders\":true,\"messageAlerts\":true}")
+  lastLogin    DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  // Relations
+  ownedProjects       Project[]      @relation("ProjectOwner")
+  advisedProjects     Project[]      @relation("ProjectAdvisor")
+  examinedProjects    Project[]      @relation("ProjectExaminer")
+  titleSubmissions    Title[]        @relation("TitleSubmitter")
+  proposalSubmissions Proposal[]     @relation("ProposalSubmitter")
+  proposalReviews     Proposal[]     @relation("ProposalReviewer")
+  progressReports     ProgressReport[] @relation("ReportSubmitter")
+  progressReviews     ProgressReport[] @relation("ReportReviewer")
+  feedback            Feedback[]
+  evaluations         Evaluation[]
+  sentMessages        Message[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+  titleReviews        Title[]        @relation("TitleReviewer")
+  documents           Document[]
+  meetingAttendance   MeetingAttendance[]
+  aiConversations     AiConversation[]
+  plagiarismReports   PlagiarismReport[] @relation("ReportRequester")
+  plagiarismReviews   PlagiarismReport[] @relation("ReportReviewer")
+  videoRoomParticipants VideoRoomParticipant[]
+  publishedResults    PublishedResult[]
+  chatPreferences     ChatPreference[]
+
+  @@map("users")
+}
+
+model Department {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+
+  @@map("departments")
+}
+
+// ================================================================
+// RESEARCH WORKFLOW
+// ================================================================
+
+model Title {
+  id               String      @id @default(uuid())
+  submissionId     String?     // groups options in one submission packet
+  optionNumber     Int         @default(1)
+  projectId        String?
+  submittedById    String
+  title            String
+  abstract         String      @db.Text
+  proposal         Json?       // { summary, objectives, methodology, scope, timeline }
+  status           TitleStatus @default(Pending)
+  submittedDate    DateTime    @default(now())
+  reviewedDate     DateTime?
+  reviewedById     String?
+  rejectionReason  String?     @db.Text
+  adjustmentNote   String?     @db.Text
+  revisionNumber   Int         @default(1)
+  revisionHistory  Json[]      @default([])
+  memberIds        String[]    @default([])
+
+  submittedBy  User     @relation("TitleSubmitter", fields: [submittedById], references: [id])
+  reviewedBy   User?    @relation("TitleReviewer", fields: [reviewedById], references: [id])
+  project      Project? @relation(fields: [projectId], references: [id])
+
+  titleChecks  TitleCheck[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("titles")
+}
+
+model Project {
+  id               String        @id @default(uuid())
+  seniorProjectId  String?
+  phase            ProjectPhase  @default(Senior_I)
+  parentPhaseId    String?
+  titleId          String?
+  title            String
+  description      String        @db.Text @default("")
+  status           ProjectStatus @default(Draft)
+  department       String        @default("")
+  ownerId          String
+  leadId           String
+  memberIds        String[]      @default([])
+  advisorId        String?
+  examinerId       String?
+  advisorHistory   Json[]        @default([])
+  approvedDate     DateTime?
+  startDate        String?       // date string YYYY-MM-DD
+  endDate          String?
+  completionDate   DateTime?
+  finalScore       Float?
+  progress         Int           @default(0)
+  nextReportDue    DateTime?
+  adjustmentNote   String?       @db.Text
+  adjustmentsForwardedAt DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  owner    User  @relation("ProjectOwner", fields: [ownerId], references: [id])
+  advisor  User? @relation("ProjectAdvisor", fields: [advisorId], references: [id])
+  examiner User? @relation("ProjectExaminer", fields: [examinerId], references: [id])
+  titles   Title[]
+
+  proposals       Proposal[]
+  progressReports ProgressReport[]
+  documents       Document[]
+  feedback        Feedback[]
+  evaluations     Evaluation[]
+  messages        Message[]
+  meetingAttendance MeetingAttendance[]
+  plagiarismReports PlagiarismReport[]
+  videoRooms      VideoRoom[]
+  notifications   Notification[]
+  publishedResults PublishedResult[]
+  chatPreferences ChatPreference[]
+
+  @@map("projects")
+}
+
+model Proposal {
+  id            String         @id @default(uuid())
+  projectId     String
+  version       Int            @default(1)
+  title         String
+  summary       String         @db.Text
+  objectives    String         @db.Text
+  methodology   String         @db.Text
+  scope         String         @db.Text
+  timeline      String         @db.Text
+  status        ProposalStatus @default(Submitted)
+  submittedById String
+  submittedDate DateTime       @default(now())
+  reviewedById  String?
+  reviewedDate  DateTime?
+  documentId    String?
+
+  project     Project  @relation(fields: [projectId], references: [id])
+  submittedBy User     @relation("ProposalSubmitter", fields: [submittedById], references: [id])
+  reviewedBy  User?    @relation("ProposalReviewer", fields: [reviewedById], references: [id])
+  document    Document? @relation(fields: [documentId], references: [id])
+  feedback    Feedback[]
+  progressReports ProgressReport[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("proposals")
+}
+
+model Document {
+  id           String   @id @default(uuid())
+  projectId    String
+  uploadedById String
+  name         String
+  documentType String   // 'Proposal' | 'Progress Report' | 'Final Thesis' | 'Source Code'
+  mimeType     String
+  fileSize     Int
+  uploadedDate DateTime @default(now())
+  description  String   @default("") @db.Text
+  path         String   // relative path on disk: uploads/projectId/filename
+
+  project    Project @relation(fields: [projectId], references: [id])
+  uploadedBy User    @relation(fields: [uploadedById], references: [id])
+  proposals  Proposal[]
+  progressReports ProgressReport[]
+  plagiarismReports PlagiarismReport[]
+
+  createdAt DateTime @default(now())
+
+  @@map("documents")
+}
+
+model ProgressReport {
+  id          String         @id @default(uuid())
+  projectId   String
+  proposalId  String
+  milestone   String
+  content     String         @db.Text
+  challenges  String         @db.Text @default("")
+  nextSteps   String         @db.Text @default("")
+  submittedById String
+  reportDate  DateTime       @default(now())
+  status      ProgressStatus @default(Submitted)
+  late        Boolean        @default(false)
+  reviewedById String?
+  reviewedDate DateTime?
+  reviewNote  String?        @db.Text
+  documentId  String?
+
+  project     Project  @relation(fields: [projectId], references: [id])
+  proposal    Proposal @relation(fields: [proposalId], references: [id])
+  submittedBy User     @relation("ReportSubmitter", fields: [submittedById], references: [id])
+  reviewedBy  User?    @relation("ReportReviewer", fields: [reviewedById], references: [id])
+  document    Document? @relation(fields: [documentId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("progress_reports")
+}
+
+model Feedback {
+  id          String          @id @default(uuid())
+  proposalId  String
+  projectId   String
+  userId      String
+  parentId    String?
+  decision    ProposalStatus?
+  superseded  Boolean         @default(false)
+  content     String          @db.Text
+  createdDate DateTime        @default(now())
+
+  proposal Proposal @relation(fields: [proposalId], references: [id])
+  project  Project  @relation(fields: [projectId], references: [id])
+  user     User     @relation(fields: [userId], references: [id])
+  parent   Feedback? @relation("FeedbackThread", fields: [parentId], references: [id])
+  replies  Feedback[] @relation("FeedbackThread")
+
+  @@map("feedback")
+}
+
+model Evaluation {
+  id                 String           @id @default(uuid())
+  projectId          String
+  evaluatorId        String
+  evaluatorRole      String           // 'advisor' | 'examiner'
+  allocation         Float
+  status             AssessmentStatus @default(Draft)
+  rubric             Json[]           @default([])  // [{ id, label, maxMark, description }]
+  studentAssessments Json             @default("{}")  // { studentId: { marks: {}, feedback: '' } }
+  submittedAt        DateTime?
+  comments           String           @db.Text @default("")
+  updatedAt          DateTime         @updatedAt
+
+  project   Project @relation(fields: [projectId], references: [id])
+  evaluator User    @relation(fields: [evaluatorId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@unique([projectId, evaluatorId])
+  @@map("evaluations")
+}
+
+model PublishedResult {
+  id                String   @id @default(uuid())
+  projectId         String
+  studentId         String
+  advisorMark       Float
+  examinerMark      Float
+  finalMark         Float
+  advisorFeedback   String   @db.Text @default("")
+  examinerFeedback  String   @db.Text @default("")
+  overallFeedback   String   @db.Text @default("")
+  publishedAt       DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id])
+  student User    @relation(fields: [studentId], references: [id])
+
+  @@unique([projectId, studentId])
+  @@map("published_results")
+}
+
+// ================================================================
+// COMMUNICATION
+// ================================================================
+
+model Message {
+  id         String   @id @default(uuid())
+  projectId  String
+  channel    String   // 'advisor' | 'examiner'
+  fromId     String
+  body       String   @db.Text
+  type       String   @default("text") // 'text' | 'meeting_alert' | 'file'
+  attachment String?  // file path
+  meetingId  String?
+  readBy     String[] @default([])
+  createdAt  DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id])
+  from    User    @relation(fields: [fromId], references: [id])
+
+  @@map("messages")
+}
+
+model MeetingAttendance {
+  id          String           @id @default(uuid())
+  meetingId   String?          // group meeting id
+  projectId   String
+  userId      String
+  recordedById String?
+  date        String           // YYYY-MM-DD
+  time        String?          // HH:mm
+  topic       String           @default("")
+  attendance  AttendanceStatus @default(Pending)
+  notes       String           @db.Text @default("")
+  recordedAt  DateTime?
+  createdAt   DateTime         @default(now())
+
+  project Project @relation(fields: [projectId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@map("meeting_attendance")
+}
+
+model VideoRoom {
+  id          String        @id @default(uuid())
+  projectId   String
+  roomName    String        @unique // Jitsi room name
+  topic       String        @default("")
+  status      MeetingStatus @default(scheduled)
+  createdById String
+  scheduledAt DateTime?
+  startedAt   DateTime?
+  endedAt     DateTime?
+  createdAt   DateTime      @default(now())
+
+  project      Project              @relation(fields: [projectId], references: [id])
+  participants VideoRoomParticipant[]
+
+  @@map("video_rooms")
+}
+
+model VideoRoomParticipant {
+  id         String    @id @default(uuid())
+  roomId     String
+  userId     String
+  joinedAt   DateTime  @default(now())
+  leftAt     DateTime?
+
+  room VideoRoom @relation(fields: [roomId], references: [id])
+  user User      @relation(fields: [userId], references: [id])
+
+  @@map("video_room_participants")
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  projectId String?
+  type      NotificationType
+  message   String           @db.Text
+  link      String           @default("")
+  isRead    Boolean          @default(false)
+  sentDate  DateTime         @default(now())
+
+  user    User     @relation(fields: [userId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id])
+
+  @@map("notifications")
+}
+
+// ================================================================
+// AI FEATURES
+// ================================================================
+
+model TitleCheck {
+  id              String   @id @default(uuid())
+  titleId         String
+  studentId       String
+  inputTitle      String
+  status          String   @default("completed") // 'pending' | 'completed' | 'failed'
+  overallSimilarity Float   @default(0)
+  verdict         String   @default("") // 'Potentially Original' | 'Similar Research Found' | ...
+  explanation     String   @db.Text @default("")
+  academicMatches Json[]   @default([])  // from OpenAlex/Crossref
+  internalMatches Json[]   @default([])  // from existing projects
+  suggestions     Json[]   @default([])  // AI title improvement suggestions
+  createdAt       DateTime @default(now())
+
+  title Title @relation(fields: [titleId], references: [id])
+
+  @@map("title_checks")
+}
+
+model AiConversation {
+  id        String   @id @default(uuid())
+  studentId String
+  projectId String?
+  title     String   @default("New conversation")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  student  User       @relation(fields: [studentId], references: [id])
+  messages AiMessage[]
+
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             String   @id @default(uuid())
+  conversationId String
+  role           String   // 'user' | 'assistant'
+  content        String   @db.Text
+  createdAt      DateTime @default(now())
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@map("ai_messages")
+}
+
+// ================================================================
+// PLAGIARISM DETECTION
+// ================================================================
+
+model PlagiarismReport {
+  id              String           @id @default(uuid())
+  projectId       String
+  documentId      String?
+  requestedById   String
+  reviewedById    String?
+  status          PlagiarismStatus @default(pending)
+  overallSimilarity Float          @default(0)
+  matchCount      Int              @default(0)
+  documentText    String?          @db.Text  // extracted text (stored for re-analysis)
+  analysisNotes   String           @db.Text @default("")
+  reviewerComment String           @db.Text @default("")
+  reviewerDecision String?         // 'cleared' | 'flagged' | 'escalated'
+  reviewedAt      DateTime?
+  limitations     String           @db.Text @default("")
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  project    Project   @relation(fields: [projectId], references: [id])
+  document   Document? @relation(fields: [documentId], references: [id])
+  requestedBy User     @relation("ReportRequester", fields: [requestedById], references: [id])
+  reviewedBy  User?    @relation("ReportReviewer", fields: [reviewedById], references: [id])
+  matches     PlagiarismMatch[]
+
+  @@map("plagiarism_reports")
+}
+
+model PlagiarismMatch {
+  id               String   @id @default(uuid())
+  reportId         String
+  sourceTitle      String
+  sourceUrl        String   @default("")
+  sourceType       String   // 'internal' | 'academic' | 'web'
+  similarity       Float
+  matchedPassage   String   @db.Text
+  sourcePassage    String   @db.Text @default("")
+  startPosition    Int?
+  endPosition      Int?
+  createdAt        DateTime @default(now())
+
+  report PlagiarismReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@map("plagiarism_matches")
+}
+
+// ================================================================
+// ADMIN & AUDIT
+// ================================================================
+
+model AuditLog {
+  id         String     @id @default(uuid())
+  userId     String
+  entityType EntityType
+  entityId   String
+  action     AuditAction
+  detail     String     @db.Text @default("")
+  oldValue   String?    @db.Text
+  newValue   String?    @db.Text
+  timestamp  DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
+
+model SystemSettings {
+  id                    String   @id @default("singleton")
+  passwordMinLength     Int      @default(8)
+  sessionTimeoutMinutes Int      @default(30)
+  maxLoginAttempts      Int      @default(5)
+  loginLockMinutes      Int      @default(15)
+  backupSchedule        String   @default("Daily")
+  backupTime            String   @default("02:00")
+  backupRetentionDays   Int      @default(30)
+  maxFileSizeMb         Int      @default(50)
+  allowedFileTypes      String[] @default(["pdf", "doc", "docx", "txt", "zip", "rar"])
+  smtpHost              String   @default("smtp.university.edu")
+  smtpPort              Int      @default(587)
+  smtpSecure            Boolean  @default(true)
+  emailNotifications    Boolean  @default(true)
+  deadlineReminders     Boolean  @default(true)
+  escalationAfterDays   Int      @default(7)
+  advisorWeight         Int      @default(50)
+  examinerWeight        Int      @default(50)
+  updatedAt             DateTime @updatedAt
+
+  @@map("system_settings")
+}
+
+model HistoricalProject {
+  id                 String   @id @default(uuid())
+  title              String
+  department         String
+  year               Int
+  description        String   @db.Text @default("")
+  finalDocumentation Json?
+  updatedById        String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@map("historical_projects")
+}
+
+model ChatPreference {
+  id        String    @id @default(uuid())
+  userId    String
+  projectId String
+  channel   String
+  pinnedAt  DateTime?
+  hiddenAt  DateTime?
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, projectId, channel])
+  @@map("chat_preferences")
+}
