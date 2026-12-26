@@ -1,2 +1,2 @@
-export const CHART_PALETTE = Object.freeze(['#1d4ed8', '#0d9488', '#d97706', '#7c3aed', '#db2777', '#64748b']);
+export const CHART_PALETTE = Object.freeze(['#0369a1', '#0f766e', '#b45309', '#5b5fef', '#15803d', '#64748b']);
 export function readChartTheme() { if (typeof window === 'undefined') return { foreground: '#64748b', grid: '#e2e8f0', surface: '#ffffff', border: '#e2e8f0' }; const style = getComputedStyle(document.documentElement); return { foreground: style.getPropertyValue('--muted-foreground').trim(), grid: style.getPropertyValue('--border').trim(), surface: style.getPropertyValue('--surface').trim(), border: style.getPropertyValue('--border').trim() }; }

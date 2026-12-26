@@ -1,8 +1,8 @@
 import { cn } from '@/lib/cn';
 
-/** Resting surface: rounded-xl, hairline border, shadow-sm (execution.md section 3.3). */
+/** Resting surface: 12px radius, hairline border, glossy sheen (.rh-card). */
 export function Card({ as: Tag = 'div', className, ...props }) {
-  return <Tag className={cn('rounded-xl border border-border bg-surface shadow-sm', className)} {...props} />;
+  return <Tag className={cn('rh-card rounded-xl', className)} {...props} />;
 }
 
 /** Title row; `action` renders on the right (e.g. a link or button). */
@@ -17,7 +17,7 @@ export function CardHeader({ className, action, children, ...props }) {
 
 /** Section title: text-sm font-semibold. Defaults to h2; the page owns the single h1. */
 export function CardTitle({ as: Tag = 'h2', className, ...props }) {
-  return <Tag className={cn('text-sm font-semibold text-foreground', className)} {...props} />;
+  return <Tag className={cn('font-display text-[0.9375rem] font-semibold text-foreground', className)} {...props} />;
 }
 
 export function CardDescription({ className, ...props }) {

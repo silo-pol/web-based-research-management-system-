@@ -4,12 +4,13 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { ProtectedRoute } from '@/routes/ProtectedRoute';
 import { Login, ForgotPassword } from '@/pages/auth/AuthPages';
 import { PageRouter } from '@/pages/PageRouter';
+import { LandingPage } from '@/pages/LandingPage';
 import { NotFound } from '@/pages/shared/SharedPages';
 
 export default function App() {
   const { isAuthenticated, homePath } = useAuth();
   return <Routes>
-    <Route path="/" element={<Navigate to={isAuthenticated ? homePath : '/login'} replace />} />
+    <Route path="/" element={isAuthenticated ? <Navigate to={homePath} replace /> : <LandingPage />} />
     <Route path="/login" element={isAuthenticated ? <Navigate to={homePath} replace /> : <Login />} />
     <Route path="/signup" element={<Navigate to="/login" replace />} />
     <Route path="/forgot" element={<ForgotPassword />} />

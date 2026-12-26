@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Activity, ArrowRight, BookOpen, CalendarDays, Check, CheckCircle2, ClipboardCheck, FileText, FolderKanban, MessageSquare, Plus, Search, Upload, Users } from 'lucide-react';
+import { Activity, Archive, ArrowRight, BookOpen, CalendarDays, Check, CheckCircle2, ClipboardCheck, FileText, FolderKanban, MessageSquare, Plus, Search, TriangleAlert, Upload, Users } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { useToast } from '@/context/ToastContext';
@@ -225,28 +225,247 @@ export { ProjectsPage, SubmitTitlePage, DocumentsPage };
 
 export function StudentDashboard() {
   const { currentUser } = useAuth();
-  const { projects, users, publishedResults } = useData();
+  const { projects, users, proposals, progressReports, notifications, messages, publishedResults } = useData();
   const own = projects.filter((project) => project.ownerId === currentUser.id || project.memberIds?.includes(currentUser.id));
   const groups = new Map();
   own.forEach((project) => {
     const key = project.seniorProjectId ?? project.id;
     groups.set(key, [...(groups.get(key) ?? []), project]);
   });
+  /* The active phase drives the workspace header, metrics and stepper.
+     Prefer a phase that is actually under way over the Senior II draft. */
+  const active = own.find((project) => project.status === PROJECT_STATUS.IN_PROGRESS)
+    ?? own.find((project) => project.status !== PROJECT_STATUS.DRAFT)
+    ?? own[0];
+  const advisor = users.find((user) => user.id === active?.advisorId);
+  const groupMembers = active
+    ? [active.leadId ?? active.ownerId, ...(active.memberIds ?? [])]
+      .filter((id, index, list) => id && list.indexOf(id) === index)
+      .map((id) => users.find((user) => user.id === id))
+      .filter(Boolean)
+    : [];
+  const ownReports = progressReports
+    .filter((report) => own.some((project) => project.id === report.projectId))
+    .sort((a, b) => new Date(b.reportDate) - new Date(a.reportDate));
+  const milestonesDone = active ? MILESTONES.filter((milestone) => (active.progress ?? 0) >= milestone.progress).length : 0;
+  const daysToEnd = active?.endDate
+    ? Math.ceil((new Date(active.endDate) - new Date()) / 86400000)
+    : null;
+  const overdueDays = active?.nextReportDue && new Date(active.nextReportDue) < new Date()
+    ? Math.max(1, Math.ceil((new Date() - new Date(active.nextReportDue)) / 86400000))
+    : 0;
+  const approvedProposal = active
+    ? proposals.filter((proposal) => proposal.projectId === active.id && proposal.status === PROPOSAL_STATUS.APPROVED)
+      .sort((a, b) => (b.version ?? 0) - (a.version ?? 0))[0]
+    : null;
+  const steps = active ? [
+    { label: 'Title Approved', done: Boolean(active.approvedDate), detail: active.approvedDate ? formatDate(active.approvedDate) : 'Awaiting department review' },
+    { label: 'Advisor Assigned', done: Boolean(active.advisorId), detail: advisor?.name ?? 'Not assigned yet' },
+    { label: approvedProposal ? `Proposal v${approvedProposal.version ?? 1} Approved` : 'Proposal Approved', done: Boolean(approvedProposal), detail: approvedProposal?.reviewedDate ? formatDate(approvedProposal.reviewedDate) : 'Awaiting advisor review' },
+    { label: 'Development Active', done: [PROJECT_STATUS.IN_PROGRESS, PROJECT_STATUS.FINAL_SUBMITTED, PROJECT_STATUS.COMPLETED].includes(active.status), detail: `${active.progress ?? 0}% complete` },
+    { label: active.status === PROJECT_STATUS.COMPLETED ? 'Evaluation Complete' : 'Evaluation Pending', done: active.status === PROJECT_STATUS.COMPLETED, detail: active.endDate ? `Ends ${formatDate(active.endDate)}` : 'Date not set' },
+  ] : [];
+  const advisorMessage = [...(messages ?? [])]
+    .filter((message) => active && message.projectId === active.id && message.fromId === active.advisorId)
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+  const myNotifications = notifications
+    .filter((notification) => notification.userId === currentUser.id)
+    .slice(0, 4);
+  const phaseLabel = `${(active?.phase ?? PROJECT_PHASE.SENIOR_I).toUpperCase()} · ${(currentUser.department ?? 'Faculty of Informatics').toUpperCase()}`;
+
   return <>
-    <PageHeader title={`Good day, ${currentUser.name.split(' ')[0]}`} description="Track your group projects, submit work, and review your individual results." />
-    <div className="mb-5 flex flex-wrap gap-2">
-      <Link to={ROUTES.submitTitle}><Button>Submit title and proposal</Button></Link>
-      <Link to={ROUTES.progress}><Button variant="outline">Report progress</Button></Link>
-      <Link to={ROUTES.documents}><Button variant="outline">Manage documents</Button></Link>
-    </div>
-    <Card className="mb-5"><CardHeader><CardTitle>My projects</CardTitle></CardHeader><CardContent>{own.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{own.map((project) => <ProjectCard key={project.id} project={project} advisor={users.find((user) => user.id === project.advisorId)} />)}</div> : <EmptyState title="No projects yet" description="Submit at least three title and proposal options as a group to get started." />}</CardContent></Card>
-    <Card><CardHeader><CardTitle>Individual phase results</CardTitle></CardHeader><CardContent className="space-y-4">
-      {[...groups.entries()].map(([key, phases]) => <section key={key} className="rounded-lg border border-border p-3"><h2 className="mb-3 text-sm font-semibold">{phases[0]?.title}</h2><div className="grid gap-3 sm:grid-cols-2">{phases.map((phase) => {
-        const result = publishedResults?.find((item) => item.projectId === phase.id && item.studentId === currentUser.id);
-        return <div key={phase.id} className="rounded-lg bg-surface-2 p-3"><div className="flex items-center justify-between gap-2"><span className="text-sm font-medium">{phase.phase ?? PROJECT_PHASE.SENIOR_I}</span>{result ? <strong>{result.finalMark}/100</strong> : <StatusBadge status={phase.status === PROJECT_STATUS.FINAL_SUBMITTED ? 'Assessment in Progress' : phase.status} />}</div><p className="mt-1 text-xs text-muted-foreground">{result ? 'Published combined advisor and examiner mark' : 'Your individual result appears after both evaluators submit.'}</p>{result && <Link className="mt-2 inline-flex text-xs font-semibold text-primary" to={ROUTES.projectDetail(phase.id)}>View feedback and result details</Link>}</div>;
-      })}</div></section>)}
-      {!groups.size && <EmptyState title="No results yet" description="Your Senior I and Senior II phase results will be listed here." />}
-    </CardContent></Card>
+    <PageHeader
+      eyebrow={phaseLabel}
+      title="Research Workspace"
+      description={`Good day, ${currentUser.name.split(' ')[0]}. Track your group project, submit work, and review your individual results.`}
+      actions={<>
+        <Link to={ROUTES.messages}><Button variant="outline" leftIcon={MessageSquare}>Message Advisor</Button></Link>
+        <Link to={ROUTES.progress}><Button leftIcon={Upload}>Submit Progress Report</Button></Link>
+      </>}
+    />
+
+    {overdueDays > 0 && (
+      <div role="alert" className="mb-5 flex flex-col gap-3 rounded-xl border border-warning/40 bg-warning-soft/80 p-4 backdrop-blur-sm sm:flex-row sm:items-center">
+        <TriangleAlert className="size-5 shrink-0 text-warning" aria-hidden="true" />
+        <p className="min-w-0 flex-1 text-sm text-foreground">
+          <strong className="font-display">A progress report is overdue</strong>
+          <span className="text-muted-foreground"> — it was due {formatDate(active.nextReportDue)} ({overdueDays} {overdueDays === 1 ? 'day' : 'days'} overdue){advisor ? `, and ${advisor.name} is waiting on it` : ''}.</span>
+        </p>
+        <Link to={ROUTES.progress} className="shrink-0 text-sm font-semibold text-primary hover:underline">Submit it now</Link>
+      </div>
+    )}
+
+    {active ? <>
+      <div className="mb-5 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <StatCard icon={Activity} label="Overall progress" value={`${active.progress ?? 0}%`} delta={active.status} tone="primary" />
+        <StatCard icon={ClipboardCheck} label="Milestones reached" value={`${milestonesDone} of ${MILESTONES.length}`} delta={MILESTONES[Math.min(milestonesDone, MILESTONES.length - 1)]?.label} tone="accent" />
+        <StatCard icon={FileText} label="Reports submitted" value={ownReports.length} delta={ownReports[0] ? `Latest ${formatDate(ownReports[0].reportDate)}` : 'None yet'} tone="info" />
+        <StatCard icon={CalendarDays} label={daysToEnd !== null && daysToEnd < 0 ? 'Phase ended' : 'Days to phase end'} value={daysToEnd === null ? '—' : Math.abs(daysToEnd)} delta={active.endDate ? formatDate(active.endDate) : 'Date not set'} tone="warning" />
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <Card>
+          <CardHeader action={<Link to={ROUTES.projectDetail(active.id)} className="text-xs font-semibold text-primary hover:underline">Open project</Link>}>
+            <p className="rh-mono text-xs text-primary">{active.id.toUpperCase()} · {(active.phase ?? PROJECT_PHASE.SENIOR_I).toUpperCase()}</p>
+            <CardTitle className="mt-1.5 text-base leading-snug">{active.title}</CardTitle>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <Badge tone={active.phase === PROJECT_PHASE.SENIOR_II ? 'accent' : 'primary'}>{active.phase ?? PROJECT_PHASE.SENIOR_I}</Badge>
+              <StatusBadge status={active.status} />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="mb-1.5 flex items-baseline justify-between text-xs text-muted-foreground">
+              <span>Milestone completion</span>
+              <span className="rh-mono text-sm text-foreground">{active.progress ?? 0}%</span>
+            </div>
+            <ProgressBar value={active.progress} />
+            <ol className="mt-6 grid gap-4 sm:grid-cols-5 sm:gap-2">
+              {steps.map((step, index) => (
+                <li key={step.label} className="relative flex gap-3 sm:flex-col sm:gap-2">
+                  {index < steps.length - 1 && <span aria-hidden="true" className="absolute left-[9px] top-6 h-[calc(100%-1rem)] w-px bg-border sm:left-6 sm:top-[9px] sm:h-px sm:w-[calc(100%-1.5rem)]" />}
+                  <span className={`z-10 inline-flex size-5 shrink-0 items-center justify-center rounded-full border ${step.done ? 'border-accent bg-accent text-white' : 'border-border bg-surface text-muted-foreground'}`}>
+                    {step.done ? <Check className="size-3" aria-hidden="true" /> : <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />}
+                  </span>
+                  <span className="min-w-0">
+                    <span className={`block text-[13px] leading-snug ${step.done ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{step.label}</span>
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">{step.detail}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <div className="mt-6 grid gap-4 border-t border-border/70 pt-4 sm:grid-cols-2">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Research group</p>
+                <div className="mt-2 space-y-2">
+                  {groupMembers.map((member) => (
+                    <UserCell key={member.id} user={member} secondary={member.id === (active.leadId ?? active.ownerId) ? `Group lead${member.idNumber ? ` · ${member.idNumber}` : ''}` : member.idNumber ?? member.department} />
+                  ))}
+                </div>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Advisor</p>
+                <div className="mt-2">
+                  {advisor
+                    ? <UserCell user={advisor} secondary={advisor.department} />
+                    : <p className="text-sm text-muted-foreground">Not assigned yet</p>}
+                </div>
+                {advisorMessage && (
+                  <blockquote className="mt-3 border-l-2 border-primary/50 pl-3 text-sm leading-relaxed text-muted-foreground">
+                    “{advisorMessage.body}”
+                    <span className="rh-mono mt-1 block text-xs">{formatDate(advisorMessage.createdAt)}</span>
+                  </blockquote>
+                )}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <div className="space-y-5">
+          <Card>
+            <CardHeader action={<Link to={ROUTES.progress} className="text-xs font-semibold text-primary hover:underline">All reports</Link>}>
+              <CardTitle>Recent progress reports</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {ownReports.length ? (
+                <ul className="divide-y divide-border/70">
+                  {ownReports.slice(0, 3).map((report) => (
+                    <li key={report.id} className="py-3 first:pt-0 last:pb-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-medium text-foreground">{report.milestone}</p>
+                        <StatusBadge status={report.status} />
+                      </div>
+                      <p className="rh-mono mt-1 text-xs text-muted-foreground">{formatDate(report.reportDate)}{report.late ? ' · Late' : ''}</p>
+                      {report.reviewNote && <p className="mt-1.5 line-clamp-2 text-sm text-muted-foreground">{report.reviewNote}</p>}
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-muted-foreground">No progress reports yet. Your first report starts the feedback cycle with your advisor.</p>}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader action={<Link to={ROUTES.notifications} className="text-xs font-semibold text-primary hover:underline">View all</Link>}>
+              <CardTitle>Notifications</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {myNotifications.length ? (
+                <ul className="space-y-3">
+                  {myNotifications.map((notification) => (
+                    <li key={notification.id} className="flex gap-2.5 text-sm leading-relaxed text-muted-foreground">
+                      <span className={`mt-[7px] size-1.5 shrink-0 rounded-full ${notification.isRead ? 'bg-border' : 'bg-primary'}`} aria-hidden="true" />
+                      <span className="min-w-0">{notification.message}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-muted-foreground">Nothing new right now.</p>}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent standalone>
+              <Archive className="size-5 text-primary" aria-hidden="true" />
+              <h2 className="mt-3 font-display text-base font-semibold text-foreground">Past Projects Archive</h2>
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                Completed Senior I and II projects from earlier cohorts — check what has
+                already been done before settling on a title.
+              </p>
+              <Link to={ROUTES.historicalProjects} className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary hover:underline sm:min-h-0">
+                Browse the archive <ArrowRight className="size-4" aria-hidden="true" />
+              </Link>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      {own.length > 1 && (
+        <Card className="mt-5">
+          <CardHeader action={<Link to={ROUTES.projects} className="text-xs font-semibold text-primary hover:underline">View all</Link>}>
+            <CardTitle>My projects</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {own.map((project) => <ProjectCard key={project.id} project={project} advisor={users.find((user) => user.id === project.advisorId)} />)}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </> : (
+      <Card className="mb-5">
+        <EmptyState
+          icon={FolderKanban}
+          title="No projects yet"
+          description="Submit at least three title and proposal options as a group to get started."
+          action={<Link to={ROUTES.submitTitle}><Button>Submit title and proposal</Button></Link>}
+        />
+      </Card>
+    )}
+
+    <Card className="mt-5">
+      <CardHeader><CardTitle>Individual phase results</CardTitle></CardHeader>
+      <CardContent className="space-y-4">
+        {[...groups.entries()].map(([key, phases]) => (
+          <section key={key} className="rounded-xl border border-border/80 p-4">
+            <h2 className="mb-3 font-display text-sm font-semibold text-foreground">{phases[0]?.title}</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {phases.map((phase) => {
+                const result = publishedResults?.find((item) => item.projectId === phase.id && item.studentId === currentUser.id);
+                return (
+                  <div key={phase.id} className="rounded-lg bg-surface-2/70 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium">{phase.phase ?? PROJECT_PHASE.SENIOR_I}</span>
+                      {result ? <strong className="rh-mono font-medium">{result.finalMark}/100</strong> : <StatusBadge status={phase.status === PROJECT_STATUS.FINAL_SUBMITTED ? 'Assessment in Progress' : phase.status} />}
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{result ? 'Published combined advisor and examiner mark' : 'Your individual result appears after both evaluators submit.'}</p>
+                    {result && <Link className="mt-2 inline-flex min-h-11 items-center text-xs font-semibold text-primary hover:underline sm:min-h-0" to={ROUTES.projectDetail(phase.id)}>View feedback and result details</Link>}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+        {!groups.size && <EmptyState title="No results yet" description="Your Senior I and Senior II phase results will be listed here." />}
+      </CardContent>
+    </Card>
     <ResearchChatbot />
   </>;
 }
