@@ -204,7 +204,7 @@ export async function loadBackendData() {
     const rawAudit = getVal(auditRes, []);
     const rawSettings = getVal(settingsRes, {});
     const rawHistorical = getVal(historicalRes, []);
-    const rawChatPrefs = getVal(chatPrefsRes, { pinnedChats: [], hiddenChats: [] });
+    const rawChatPrefs = getVal(chatPrefsRes, { pinnedChats: [] });
     const rawDeptReports = getVal(deptReportsRes, []);
 
     // Load messages – fetch rooms then threads per room
@@ -300,7 +300,8 @@ export async function loadBackendData() {
       historicalProjects: Array.isArray(rawHistorical) ? rawHistorical : [],
       departmentReports: (Array.isArray(rawDeptReports) ? rawDeptReports : []).map(normalizeDepartmentReport),
       pinnedChats: Array.isArray(rawChatPrefs?.pinnedChats) ? rawChatPrefs.pinnedChats : [],
-      hiddenChats: Array.isArray(rawChatPrefs?.hiddenChats) ? rawChatPrefs.hiddenChats : [],
+      // Group chats can no longer be hidden; previously hidden chats reappear.
+      hiddenChats: [],
       settings: {
         ...settings,
         departments: settings.departments || ['Computer Science', 'Information Systems', 'Information Technology', 'Software Engineering'],

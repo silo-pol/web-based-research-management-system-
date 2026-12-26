@@ -125,8 +125,13 @@ export const messageService = {
   getPreferences: () => wrap(api.get('/messages/preferences')),
   togglePin: (projectId, channel) =>
     wrap(api.post(`/messages/${projectId}/${channel}/pin`)),
-  hideChat: (projectId, channel) =>
-    wrap(api.post(`/messages/${projectId}/${channel}/hide`)),
+  // System-admin-only manual end-of-semester chat clearing.
+  clearPreview: (scope) =>
+    wrap(api.get('/messages/admin/clear-preview', { params: { scope } })),
+  exportArchive: (scope) =>
+    wrap(api.get('/messages/admin/archive', { params: { scope } })),
+  clearChats: (scope, confirmation) =>
+    wrap(api.post('/messages/admin/clear', { scope, confirmation })),
 };
 
 // ── Meetings ──────────────────────────────────────────────────────

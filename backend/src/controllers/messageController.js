@@ -307,16 +307,20 @@ async function markChannelRead(req, res, next) {
 
 async function getChatPreferences(req, res, next) {
   try {
+    // Group chats can no longer be hidden/deleted by advisors or examiners:
+    // they stay for the whole semester until a system admin clears them.
+    // Restore any chats hidden under the old behaviour so they reappear.
+    await prisma.chatPreference.updateMany({
+      where: { userId: req.user.id, hiddenAt: { not: null } },
+      data: { hiddenAt: null },
+    });
     const prefs = await prisma.chatPreference.findMany({
       where: { userId: req.user.id },
     });
     const pinnedChats = prefs
       .filter((p) => Boolean(p.pinnedAt))
       .map((p) => ({ userId: p.userId, projectId: p.projectId, channel: p.channel, pinnedAt: p.pinnedAt }));
-    const hiddenChats = prefs
-      .filter((p) => Boolean(p.hiddenAt))
-      .map((p) => ({ userId: p.userId, projectId: p.projectId, channel: p.channel, hiddenAt: p.hiddenAt }));
-    return success(res, { pinnedChats, hiddenChats });
+    return success(res, { pinnedChats, hiddenChats: [] });
   } catch (err) {
     next(err);
   }
@@ -369,31 +373,227 @@ async function toggleChatPin(req, res, next) {
 }
 
 async function hideGroupChat(req, res, next) {
+  // Hiding/deleting a group chat from your list is no longer allowed for
+  // advisors, examiners, or anyone else. Chats remain for the whole semester;
+  // only a system admin can clear them (see clearGroupChats below).
+  return error(
+    res,
+    'Group chats cannot be deleted or hidden. They stay until a system admin clears them at the end of the semester.',
+    'FORBIDDEN',
+    403,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// System-admin manual end-of-semester chat clearing.
+// There is deliberately no semester entity or automatic end date: the system
+// admin decides manually when the semester is over (including prolonging or
+// shortening abnormalities) and clears chats then.
+// ---------------------------------------------------------------------------
+
+const CLEAR_SCOPES = ['completed', 'all'];
+
+function parseClearScope(value) {
+  return CLEAR_SCOPES.includes(value) ? value : null;
+}
+
+async function projectsInClearScope(client, scope) {
+  return client.project.findMany({
+    where: scope === 'completed' ? { status: { in: ['Completed', 'Closed'] } } : {},
+    select: {
+      id: true, title: true, status: true, phase: true,
+      ownerId: true, memberIds: true, advisorId: true, examinerId: true,
+    },
+    orderBy: { title: 'asc' },
+  });
+}
+
+async function clearScopeStats(client, scope) {
+  const projects = await projectsInClearScope(client, scope);
+  const projectIds = projects.map((project) => project.id);
+  const grouped = projectIds.length
+    ? await client.message.groupBy({
+      by: ['projectId', 'channel'],
+      where: { projectId: { in: projectIds } },
+      _count: { _all: true },
+    })
+    : [];
+  const messageCountByProject = new Map();
+  let messageCount = 0;
+  for (const row of grouped) {
+    messageCount += row._count._all;
+    messageCountByProject.set(row.projectId, (messageCountByProject.get(row.projectId) || 0) + row._count._all);
+  }
+  const projectsWithChats = projects.filter((project) => messageCountByProject.has(project.id));
+  const senders = projectIds.length
+    ? await client.message.findMany({
+      where: { projectId: { in: projectIds } },
+      select: { fromId: true },
+      distinct: ['fromId'],
+    })
+    : [];
+  const affectedUserIds = new Set(senders.map((row) => row.fromId));
+  for (const project of projectsWithChats) {
+    [project.ownerId, ...(project.memberIds || []), project.advisorId, project.examinerId]
+      .filter(Boolean)
+      .forEach((id) => affectedUserIds.add(id));
+  }
+  return {
+    scope,
+    projects,
+    projectIds,
+    projectsWithChats,
+    messageCountByProject,
+    messageCount,
+    chatCount: grouped.length,
+    affectedUserIds: [...affectedUserIds],
+  };
+}
+
+function previewPayload(stats) {
+  return {
+    scope: stats.scope,
+    projectCount: stats.projectsWithChats.length,
+    totalProjectsInScope: stats.projects.length,
+    chatCount: stats.chatCount,
+    messageCount: stats.messageCount,
+    affectedUserCount: stats.affectedUserIds.length,
+    projects: stats.projectsWithChats.map((project) => ({
+      id: project.id,
+      title: project.title,
+      status: project.status,
+      phase: project.phase,
+      messageCount: stats.messageCountByProject.get(project.id) || 0,
+    })),
+  };
+}
+
+async function getClearChatsPreview(req, res, next) {
   try {
-    const { projectId, channel } = req.params;
-    const project = await validateAssignedChatModerator(projectId, channel, req.user.id);
-    if (!project) {
-      return error(res, 'Only the assigned advisor or examiner can hide this project chat.', 'FORBIDDEN', 403);
+    const scope = parseClearScope(req.query.scope || 'completed');
+    if (!scope) return error(res, 'Scope must be "completed" or "all".', 'INVALID_SCOPE');
+    const stats = await clearScopeStats(prisma, scope);
+    return success(res, previewPayload(stats));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function exportChatArchive(req, res, next) {
+  try {
+    const scope = parseClearScope(req.query.scope || 'completed');
+    if (!scope) return error(res, 'Scope must be "completed" or "all".', 'INVALID_SCOPE');
+    const stats = await clearScopeStats(prisma, scope);
+    const messages = stats.projectIds.length
+      ? await prisma.message.findMany({
+        where: { projectId: { in: stats.projectIds } },
+        include: {
+          from: { select: { id: true, name: true, role: true } },
+          project: { select: { id: true, title: true, status: true, phase: true } },
+        },
+        orderBy: [{ projectId: 'asc' }, { channel: 'asc' }, { createdAt: 'asc' }],
+      })
+      : [];
+    const chatsByKey = new Map();
+    for (const message of messages) {
+      const key = `${message.projectId}:${message.channel}`;
+      if (!chatsByKey.has(key)) {
+        chatsByKey.set(key, { project: message.project, channel: message.channel, messages: [] });
+      }
+      let attachment = message.attachment;
+      if (typeof attachment === 'string') {
+        try { attachment = JSON.parse(attachment); } catch { /* keep raw reference */ }
+      }
+      chatsByKey.get(key).messages.push({
+        id: message.id,
+        from: message.from,
+        body: message.body,
+        type: message.type,
+        attachment,
+        meetingId: message.meetingId,
+        createdAt: message.createdAt,
+      });
+    }
+    const archive = {
+      exportedAt: new Date().toISOString(),
+      exportedBy: { id: req.user.id, name: req.user.name, role: req.user.role },
+      scope,
+      counts: {
+        projects: stats.projectsWithChats.length,
+        chats: stats.chatCount,
+        messages: stats.messageCount,
+      },
+      chats: [...chatsByKey.values()],
+    };
+    await createAuditLog(
+      prisma,
+      req.user.id,
+      'Session',
+      `chat-archive:${scope}`,
+      'EXPORT',
+      `Exported group chat archive (${scope} scope, ${stats.messageCount} messages)`,
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="researchhub-chat-archive-${scope}.json"`);
+    return success(res, archive);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function clearGroupChats(req, res, next) {
+  try {
+    const scope = parseClearScope(req.body?.scope);
+    if (!scope) return error(res, 'Scope must be "completed" or "all".', 'INVALID_SCOPE');
+    if (req.body?.confirmation !== 'CLEAR') {
+      return error(res, 'Type CLEAR to confirm permanently clearing these group chats.', 'CONFIRMATION_REQUIRED');
     }
 
-    const hiddenAt = new Date();
-    await prisma.$transaction(async (tx) => {
-      await tx.chatPreference.upsert({
-        where: { userId_projectId_channel: { userId: req.user.id, projectId, channel } },
-        create: { userId: req.user.id, projectId, channel, hiddenAt },
-        update: { hiddenAt },
-      });
+    const result = await prisma.$transaction(async (tx) => {
+      const stats = await clearScopeStats(tx, scope);
+      const deletedMessages = stats.projectIds.length
+        ? await tx.message.deleteMany({ where: { projectId: { in: stats.projectIds } } })
+        : { count: 0 };
+      const deletedPreferences = stats.projectIds.length
+        ? await tx.chatPreference.deleteMany({ where: { projectId: { in: stats.projectIds } } })
+        : { count: 0 };
+      const notifyIds = stats.affectedUserIds.filter((id) => id !== req.user.id);
+      if (notifyIds.length) {
+        await tx.notification.createMany({
+          data: notifyIds.map((userId) => ({
+            userId,
+            type: 'system',
+            message: 'Project group chats were cleared by the system administrator at the end of the semester.',
+            link: '/app/messages',
+          })),
+        });
+      }
       await createAuditLog(
         tx,
         req.user.id,
         'Session',
-        `${projectId}:${channel}`,
+        `chat-clear:${scope}`,
         'DELETE',
-        'Hid project group chat for this advisor only',
+        `Cleared group chats (${scope} scope): ${deletedMessages.count} messages across ${stats.chatCount} chats in ${stats.projectsWithChats.length} projects; ${deletedPreferences.count} chat preferences removed`,
+        null,
+        { scope, messages: deletedMessages.count, chats: stats.chatCount, projects: stats.projectsWithChats.length },
       );
+      return {
+        scope,
+        deletedMessages: deletedMessages.count,
+        deletedPreferences: deletedPreferences.count,
+        chatCount: stats.chatCount,
+        projectCount: stats.projectsWithChats.length,
+        notifiedUserCount: notifyIds.length,
+        affectedUserIds: stats.affectedUserIds,
+      };
     });
 
-    return success(res, { hiddenAt });
+    const io = req.app.get('io');
+    if (io) {
+      result.affectedUserIds.forEach((uid) => io.to(`user:${uid}`).emit('chats-cleared', { scope }));
+    }
+    const { affectedUserIds, ...payload } = result;
+    return success(res, payload);
   } catch (err) {
     next(err);
   }
@@ -408,4 +608,7 @@ module.exports = {
   getChatPreferences,
   toggleChatPin,
   hideGroupChat,
+  getClearChatsPreview,
+  exportChatArchive,
+  clearGroupChats,
 };

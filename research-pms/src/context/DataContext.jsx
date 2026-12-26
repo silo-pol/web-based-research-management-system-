@@ -548,23 +548,141 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
     });
   }, [runApiAction, transact]);
 
-  const hideGroupChat = useCallback(async (projectId, channel, userId) => {
+  // --- System-admin manual end-of-semester chat clearing -----------------
+  // No semester entity or automatic end date: the system admin decides
+  // manually when the semester is over and clears group chats then.
+  // Advisors/examiners cannot delete or hide chats at all.
+  const chatClearScopeProjects = (draft, scope) => draft.projects.filter((project) => (
+    scope === 'all' || [PROJECT_STATUS.COMPLETED, PROJECT_STATUS.CLOSED].includes(project.status)
+  ));
+  const chatClearStats = (draft, scope) => {
+    const projects = chatClearScopeProjects(draft, scope);
+    const projectIds = new Set(projects.map((project) => project.id));
+    const scopedMessages = draft.messages.filter((message) => projectIds.has(message.projectId));
+    const chatKeys = new Set(scopedMessages.map((message) => `${message.projectId}:${message.channel}`));
+    const projectsWithChats = projects.filter((project) => scopedMessages.some((message) => message.projectId === project.id));
+    const affectedUserIds = new Set(scopedMessages.map((message) => message.fromId));
+    projectsWithChats.forEach((project) => {
+      [project.ownerId, ...(project.memberIds ?? []), project.advisorId, project.examinerId]
+        .filter(Boolean)
+        .forEach((id) => affectedUserIds.add(id));
+    });
+    return { projects, projectIds, scopedMessages, chatKeys, projectsWithChats, affectedUserIds: [...affectedUserIds] };
+  };
+  const requireSysadmin = (draft, actorId) => {
+    const actor = draft.users.find((item) => item.id === actorId && item.status === USER_STATUS.ACTIVE);
+    return actor?.role === ROLES.SYSADMIN ? actor : null;
+  };
+
+  const getChatClearPreview = useCallback(async (scope, actorId) => {
     if (hasAuthToken()) {
-      return runApiAction(() => messageService.hideChat(projectId, channel), 'Could not hide project group chat.');
+      return runApiAction(() => messageService.clearPreview(scope), 'Could not load chat clearing preview.', { refresh: false });
+    }
+    const draft = dataRef.current;
+    if (!requireSysadmin(draft, actorId)) return fail('Only a system admin can clear group chats.', 'FORBIDDEN');
+    if (!['completed', 'all'].includes(scope)) return fail('Scope must be "completed" or "all".', 'INVALID_SCOPE');
+    const stats = chatClearStats(draft, scope);
+    return { ok: true, data: {
+      scope,
+      projectCount: stats.projectsWithChats.length,
+      totalProjectsInScope: stats.projects.length,
+      chatCount: stats.chatKeys.size,
+      messageCount: stats.scopedMessages.length,
+      affectedUserCount: stats.affectedUserIds.length,
+      projects: stats.projectsWithChats.map((project) => ({
+        id: project.id,
+        title: project.title,
+        status: project.status,
+        phase: project.phase,
+        messageCount: stats.scopedMessages.filter((message) => message.projectId === project.id).length,
+      })),
+    } };
+  }, [runApiAction]);
+
+  const exportChatArchive = useCallback(async (scope, actorId) => {
+    if (hasAuthToken()) {
+      return runApiAction(() => messageService.exportArchive(scope), 'Could not export chat archive.', { refresh: false });
+    }
+    const draft = dataRef.current;
+    const actor = requireSysadmin(draft, actorId);
+    if (!actor) return fail('Only a system admin can export the chat archive.', 'FORBIDDEN');
+    if (!['completed', 'all'].includes(scope)) return fail('Scope must be "completed" or "all".', 'INVALID_SCOPE');
+    const stats = chatClearStats(draft, scope);
+    const chatsByKey = new Map();
+    [...stats.scopedMessages]
+      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+      .forEach((message) => {
+        const key = `${message.projectId}:${message.channel}`;
+        if (!chatsByKey.has(key)) {
+          const project = draft.projects.find((item) => item.id === message.projectId);
+          chatsByKey.set(key, {
+            project: { id: project?.id, title: project?.title, status: project?.status, phase: project?.phase },
+            channel: message.channel,
+            messages: [],
+          });
+        }
+        const sender = draft.users.find((item) => item.id === message.fromId);
+        chatsByKey.get(key).messages.push({
+          id: message.id,
+          from: { id: message.fromId, name: sender?.name ?? 'Unknown', role: sender?.role ?? null },
+          body: message.body,
+          type: message.type ?? 'text',
+          attachment: message.attachment ?? null,
+          meetingId: message.meetingId ?? null,
+          createdAt: message.createdAt,
+        });
+      });
+    return { ok: true, data: {
+      exportedAt: new Date().toISOString(),
+      exportedBy: { id: actor.id, name: actor.name, role: actor.role },
+      scope,
+      counts: { projects: stats.projectsWithChats.length, chats: stats.chatKeys.size, messages: stats.scopedMessages.length },
+      chats: [...chatsByKey.values()],
+    } };
+  }, [runApiAction]);
+
+  const clearGroupChats = useCallback(async (scope, confirmation, actorId) => {
+    if (hasAuthToken()) {
+      return runApiAction(() => messageService.clearChats(scope, confirmation), 'Could not clear group chats.');
     }
     return transact((draft) => {
-    const project = draft.projects.find((item) => item.id === projectId);
-    const user = draft.users.find((item) => item.id === userId && item.status === USER_STATUS.ACTIVE);
-    const assigned = project && user && user.role === channel
-      && (channel === ROLES.ADVISOR ? project.advisorId === userId : channel === ROLES.EXAMINER && project.examinerId === userId);
-    if (!assigned) return fail('Only the assigned advisor or examiner can hide this project chat.', 'FORBIDDEN');
-    draft.hiddenChats ??= [];
-    const existing = draft.hiddenChats.find((item) => item.userId === userId && item.projectId === projectId && item.channel === channel);
-    const hiddenAt = new Date().toISOString();
-    if (existing) existing.hiddenAt = hiddenAt;
-    else draft.hiddenChats.push({ userId, projectId, channel, hiddenAt });
-    audit(draft, userId, ENTITY_TYPE.SESSION, `${projectId}:${channel}`, AUDIT_ACTION.DELETE, 'Hid project group chat for this advisor only');
-    return { ok: true };
+      const actor = requireSysadmin(draft, actorId);
+      if (!actor) return fail('Only a system admin can clear group chats.', 'FORBIDDEN');
+      if (!['completed', 'all'].includes(scope)) return fail('Scope must be "completed" or "all".', 'INVALID_SCOPE');
+      if (confirmation !== 'CLEAR') return fail('Type CLEAR to confirm permanently clearing these group chats.', 'CONFIRMATION_REQUIRED');
+      const stats = chatClearStats(draft, scope);
+      const deletedMessages = stats.scopedMessages.length;
+      draft.messages = draft.messages.filter((message) => !stats.projectIds.has(message.projectId));
+      const prefsBefore = (draft.pinnedChats?.length ?? 0) + (draft.hiddenChats?.length ?? 0);
+      draft.pinnedChats = (draft.pinnedChats ?? []).filter((item) => !stats.projectIds.has(item.projectId));
+      draft.hiddenChats = [];
+      const deletedPreferences = prefsBefore - draft.pinnedChats.length;
+      const notifyIds = stats.affectedUserIds.filter((id) => id !== actorId);
+      notifyIds.forEach((userId) => notify(
+        draft,
+        userId,
+        NOTIFICATION_TYPE.SYSTEM,
+        'Project group chats were cleared by the system administrator at the end of the semester.',
+        '/app/messages',
+      ));
+      audit(
+        draft,
+        actorId,
+        ENTITY_TYPE.SESSION,
+        `chat-clear:${scope}`,
+        AUDIT_ACTION.DELETE,
+        `Cleared group chats (${scope} scope): ${deletedMessages} messages across ${stats.chatKeys.size} chats in ${stats.projectsWithChats.length} projects; ${deletedPreferences} chat preferences removed`,
+        null,
+        { scope, messages: deletedMessages, chats: stats.chatKeys.size, projects: stats.projectsWithChats.length },
+      );
+      return { ok: true, data: {
+        scope,
+        deletedMessages,
+        deletedPreferences,
+        chatCount: stats.chatKeys.size,
+        projectCount: stats.projectsWithChats.length,
+        notifiedUserCount: notifyIds.length,
+      } };
     });
   }, [runApiAction, transact]);
 
@@ -1391,13 +1509,13 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
     submitTitle, reviewTitle, assignAdvisor, forwardTitleAdjustments, updateProjectGroup, assignExaminer,
     submitProposal, reviewProposal, submitProgressReport, reviewProgressReport,
     saveAssessment, submitFinalProject, recordMeeting, sendGroupMeetingAlert, saveGroupMeetingAttendance,
-    toggleChatPin, hideGroupChat,
+    toggleChatPin, getChatClearPreview, exportChatArchive, clearGroupChats,
     addUser, addUsers, updateUser, setUserStatus, deleteUserAccount, addDocument, uploadDocument: addDocument,
     saveHistoricalProject, uploadHistoricalDocument, importHistoricalProjects,
     deleteDocument, sendMessage, markMessagesRead, markNotificationRead,
     markAllNotificationsRead, updateProfile, updateSettings, updateDepartments, updatePreferences, recordReportActivity,
     createDepartmentReport, replyDepartmentReport, setDepartmentReportStatus,
-  }), [data, loading, ready, submitTitle, reviewTitle, assignAdvisor, forwardTitleAdjustments, updateProjectGroup, assignExaminer, submitProposal, reviewProposal, submitProgressReport, reviewProgressReport, saveAssessment, submitFinalProject, recordMeeting, sendGroupMeetingAlert, saveGroupMeetingAttendance, toggleChatPin, hideGroupChat, addUser, addUsers, updateUser, setUserStatus, deleteUserAccount, addDocument, deleteDocument, saveHistoricalProject, uploadHistoricalDocument, importHistoricalProjects, sendMessage, markMessagesRead, markNotificationRead, markAllNotificationsRead, updateProfile, updateSettings, updateDepartments, updatePreferences, recordReportActivity, createDepartmentReport, replyDepartmentReport, setDepartmentReportStatus]);
+  }), [data, loading, ready, submitTitle, reviewTitle, assignAdvisor, forwardTitleAdjustments, updateProjectGroup, assignExaminer, submitProposal, reviewProposal, submitProgressReport, reviewProgressReport, saveAssessment, submitFinalProject, recordMeeting, sendGroupMeetingAlert, saveGroupMeetingAttendance, toggleChatPin, getChatClearPreview, exportChatArchive, clearGroupChats, addUser, addUsers, updateUser, setUserStatus, deleteUserAccount, addDocument, deleteDocument, saveHistoricalProject, uploadHistoricalDocument, importHistoricalProjects, sendMessage, markMessagesRead, markNotificationRead, markAllNotificationsRead, updateProfile, updateSettings, updateDepartments, updatePreferences, recordReportActivity, createDepartmentReport, replyDepartmentReport, setDepartmentReportStatus]);
 
   return <DataContext.Provider value={value}>{ready ? children : <div role="status" className="p-6 text-sm text-muted-foreground">Loading saved progress…</div>}</DataContext.Provider>;
 }

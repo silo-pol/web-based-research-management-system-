@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Bell, CalendarPlus, CheckCheck, ChevronDown, Mail, Paperclip, Pin, PinOff, Send, Settings as SettingsIcon, Trash2, UserRound, Users } from 'lucide-react';
+import { Bell, CalendarPlus, CheckCheck, ChevronDown, Mail, Paperclip, Pin, PinOff, Send, Settings as SettingsIcon, UserRound, Users } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { useTheme } from '@/context/ThemeContext';
@@ -15,7 +15,6 @@ import { Field } from '@/components/ui/Field';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
-import { Modal } from '@/components/ui/Modal';
 import { NotificationItem } from '@/components/domain/NotificationItem';
 import { UserCell } from '@/components/domain/UserCell';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -29,11 +28,10 @@ export function NotificationsPage() { const { currentUser } = useAuth(); const {
 
 export function MessagingPage() {
   const { currentUser } = useAuth();
-  const { users, projects, messages: contextMessages, meetings, pinnedChats = [], hiddenChats = [], sendMessage, markMessagesRead, toggleChatPin, hideGroupChat, sendGroupMeetingAlert, saveGroupMeetingAttendance } = useData();
+  const { users, projects, messages: contextMessages, meetings, pinnedChats = [], sendMessage, markMessagesRead, toggleChatPin, sendGroupMeetingAlert, saveGroupMeetingAttendance } = useData();
   const { socket, joinRoom, leaveRoom } = useSocket() || {};
   const toast = useToast();
   const [selectedRoomKey, setSelectedRoomKey] = useState('');
-  const [chatToHide, setChatToHide] = useState(null);
   const [body, setBody] = useState('');
   const [file, setFile] = useState(null);
   const [fileInputKey, setFileInputKey] = useState(0);
@@ -62,14 +60,9 @@ export function MessagingPage() {
       isPinned: pinnedChats.some((item) => item.userId === currentUser.id && item.projectId === project.id && item.channel === channel),
     }));
   });
-  const rooms = allRooms.filter((item) => {
-    const hidden = hiddenChats.find((entry) => entry.userId === currentUser.id && entry.projectId === item.project.id && entry.channel === item.channel);
-    if (!hidden) return true;
-    return contextMessages.some((message) => message.projectId === item.project.id
-      && message.channel === item.channel
-      && message.fromId !== currentUser.id
-      && message.createdAt > hidden.hiddenAt);
-  }).sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || a.project.title.localeCompare(b.project.title));
+  // Chats cannot be deleted or hidden by advisors/examiners; they stay for
+  // the whole semester until a system admin clears them.
+  const rooms = [...allRooms].sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || a.project.title.localeCompare(b.project.title));
   const room = rooms.find((item) => item.key === selectedRoomKey) ?? rooms[0] ?? null;
   // Merge DataContext messages with real-time socket messages
   const messages = useMemo(() => {
@@ -136,14 +129,6 @@ export function MessagingPage() {
     if (!result.ok) { toast.error(result.error); return; }
     toast.success(result.data ? 'Chat pinned to the top.' : 'Chat unpinned.');
   };
-  const deleteChat = async () => {
-    if (!chatToHide) return;
-    const result = await hideGroupChat(chatToHide.project.id, chatToHide.channel, currentUser.id);
-    if (!result.ok) { toast.error(result.error); return; }
-    toast.success('Chat hidden from your list. Other participants keep their conversation history.');
-    setChatToHide(null);
-    setSelectedRoomKey('');
-  };
   const sendMeetingAlert = async (event) => {
     event.preventDefault();
     if (!room) return;
@@ -172,7 +157,7 @@ export function MessagingPage() {
           <button type="button" onClick={() => selectRoom(item)} className="min-w-0 flex-1 p-3 text-left">
             <span className="flex items-start gap-2"><Users className="mt-0.5 size-4 shrink-0 text-primary" /><span className="min-w-0"><span className="block text-sm font-medium">{item.isPinned && <Pin className="mr-1 inline size-3.5 text-primary" />}{roomName(item)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{[...new Set([item.project.ownerId, ...(item.project.memberIds ?? [])])].map((id) => users.find((user) => user.id === id)?.name).filter(Boolean).join(', ')}</span></span></span>
           </button>
-          {[ROLES.ADVISOR, ROLES.EXAMINER].includes(currentUser.role) && <div className="flex shrink-0 gap-1"><Button type="button" size="icon" variant="ghost" aria-label={item.isPinned ? 'Unpin chat' : 'Pin chat'} title={item.isPinned ? 'Unpin chat' : 'Pin chat'} onClick={() => changePin(item)}>{item.isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}</Button><Button type="button" size="icon" variant="ghost" aria-label="Delete chat from my list" title="Delete chat from my list" onClick={() => setChatToHide(item)}><Trash2 className="size-4 text-danger" /></Button></div>}
+          {[ROLES.ADVISOR, ROLES.EXAMINER].includes(currentUser.role) && <div className="flex shrink-0 gap-1"><Button type="button" size="icon" variant="ghost" aria-label={item.isPinned ? 'Unpin chat' : 'Pin chat'} title={item.isPinned ? 'Unpin chat' : 'Pin chat'} onClick={() => changePin(item)}>{item.isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}</Button></div>}
         </div>)}</div> : <div className="px-4 pb-4"><p className="text-sm text-muted-foreground">{currentUser.role === ROLES.STUDENT ? 'You will see your project group chats here after a advisor or examiner is assigned.' : 'No project group chats are available because no projects are assigned to you.'}</p></div>}
       </Card>
       <Card className="flex min-h-[60vh] flex-col overflow-hidden">
@@ -180,7 +165,7 @@ export function MessagingPage() {
           <CardHeader className="border-b border-border">
             <CardTitle>{room.project.title}</CardTitle>
             <p className="mt-1 text-xs text-muted-foreground">{room.project.phase ?? 'Project'} · {participants.map((user) => user.name).join(', ')}</p>
-            {canManageRoom && <div className="mt-2 flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => changePin(room)}>{room.isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}{room.isPinned ? 'Unpin chat' : 'Pin chat'}</Button><Button type="button" size="sm" variant="outline" onClick={() => setChatToHide(room)}><Trash2 className="size-4 text-danger" />Delete chat</Button></div>}
+            {canManageRoom && <div className="mt-2 flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => changePin(room)}>{room.isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}{room.isPinned ? 'Unpin chat' : 'Pin chat'}</Button></div>}
             {room && (
               <div className="mt-2">
                 <VideoConference
@@ -225,7 +210,6 @@ export function MessagingPage() {
         </> : <div className="grid flex-1 place-items-center p-6"><EmptyState icon={Users} title="No group chat selected" description="Chats are created from project teams and assigned advisor roles." /></div>}
       </Card>
     </div>
-    <Modal open={Boolean(chatToHide)} onClose={() => setChatToHide(null)} title="Delete group chat from your list?" description={chatToHide ? roomName(chatToHide) : ''} footer={<><Button variant="outline" onClick={() => setChatToHide(null)}>Cancel</Button><Button variant="danger" onClick={deleteChat}><Trash2 className="size-4" />Delete chat</Button></>}><p className="text-sm text-muted-foreground">This hides the chat only for you. Other project members keep the full history, and the room may reappear when someone sends a new message.</p></Modal>
   </>;
 }
 

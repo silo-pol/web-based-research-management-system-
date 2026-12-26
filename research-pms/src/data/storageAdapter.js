@@ -47,7 +47,8 @@ export function createBrowserStorageAdapter(getStorage = () => window.localStora
         historicalProjects: saved.data.historicalProjects ?? [],
         departmentReports: saved.data.departmentReports ?? [],
         pinnedChats: saved.data.pinnedChats ?? [],
-        hiddenChats: saved.data.hiddenChats ?? [],
+        // Group chats can no longer be hidden; previously hidden chats reappear.
+        hiddenChats: [],
       };
     },
 

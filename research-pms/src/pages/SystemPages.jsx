@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Activity, Download, HardDrive, ShieldCheck, Trash2, Upload, Users } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
@@ -321,7 +321,100 @@ export function SystemSettingsPage() {
       <div className="rounded-lg bg-warning-soft p-3 text-xs text-warning">Prototype limitation: settings, users, audit events, and files are client-side mock data. Saving here does not configure authentication services, SMTP, backups, or server storage.</div>
       <Button type="submit" loading={busy}>Save settings</Button>
     </form></CardContent></Card>
+    <ClearGroupChatsPanel />
   </>;
+}
+
+function ClearGroupChatsPanel() {
+  const { currentUser } = useAuth();
+  const { getChatClearPreview, exportChatArchive, clearGroupChats } = useData();
+  const toast = useToast();
+  const [scope, setScope] = useState('completed');
+  const [preview, setPreview] = useState(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setPreviewBusy(true);
+    setConfirmation('');
+    getChatClearPreview(scope, currentUser.id).then((result) => {
+      if (!active) return;
+      setPreviewBusy(false);
+      if (result.ok) setPreview(result.data);
+      else { setPreview(null); toast.error(result.error); }
+    });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope, currentUser.id]);
+
+  const downloadArchive = async () => {
+    setArchiveBusy(true);
+    const result = await exportChatArchive(scope, currentUser.id);
+    setArchiveBusy(false);
+    if (!result.ok) { toast.error(result.error); return; }
+    const blob = new Blob([JSON.stringify(result.data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `researchhub-chat-archive-${scope}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast.success('Chat archive downloaded. Keep it somewhere safe before clearing.');
+  };
+
+  const clear = async () => {
+    setClearBusy(true);
+    const result = await clearGroupChats(scope, confirmation, currentUser.id);
+    setClearBusy(false);
+    if (!result.ok) { toast.error(result.error); return; }
+    toast.success(`Cleared ${result.data.deletedMessages} messages from ${result.data.chatCount} group chats.`);
+    setConfirmation('');
+    const refreshed = await getChatClearPreview(scope, currentUser.id);
+    if (refreshed.ok) setPreview(refreshed.data);
+  };
+
+  const canClear = confirmation === 'CLEAR' && preview && preview.messageCount > 0 && !clearBusy;
+  return <Card className="mt-5 border-danger/40">
+    <CardHeader><CardTitle>Clear group chats (end of semester)</CardTitle></CardHeader>
+    <CardContent className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Advisors and examiners cannot delete or hide project group chats — chats stay for the whole semester.
+        When the semester has actually ended, a system admin clears them here, manually. There is no automatic
+        semester end date, so prolonging or shortening a semester needs no configuration change: clear whenever
+        it truly ends. Clearing permanently deletes the messages from the database and from everyone&rsquo;s chat
+        lists. Department reports and AI chat history are not touched.
+      </p>
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-semibold">Scope</legend>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="radio" name="chat-clear-scope" value="completed" checked={scope === 'completed'} onChange={() => setScope('completed')} className="mt-1 size-4 accent-primary" />
+          <span><span className="font-medium">Completed / closed projects only</span><span className="block text-xs text-muted-foreground">Recommended at semester end. Chats for projects still in progress are kept.</span></span>
+        </label>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="radio" name="chat-clear-scope" value="all" checked={scope === 'all'} onChange={() => setScope('all')} className="mt-1 size-4 accent-primary" />
+          <span><span className="font-medium">All project group chats</span><span className="block text-xs text-muted-foreground">Every advisor and examiner group chat, including in-progress projects.</span></span>
+        </label>
+      </fieldset>
+      <div className="rounded-lg bg-muted p-3 text-sm" aria-live="polite">
+        {previewBusy || !preview
+          ? 'Loading counts…'
+          : <><span className="font-semibold tabular-nums">{preview.messageCount}</span> messages in <span className="font-semibold tabular-nums">{preview.chatCount}</span> group chats across <span className="font-semibold tabular-nums">{preview.projectCount}</span> projects will be deleted, affecting <span className="font-semibold tabular-nums">{preview.affectedUserCount}</span> users.
+            {preview.projects.length > 0 && <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-xs text-muted-foreground">{preview.projects.map((project) => <li key={project.id} className="flex justify-between gap-3"><span className="min-w-0 truncate">{project.title} · {project.status}</span><span className="shrink-0 tabular-nums">{project.messageCount} messages</span></li>)}</ul>}
+          </>}
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <Button type="button" variant="outline" loading={archiveBusy} onClick={downloadArchive}><Download className="size-4" />Download archive first</Button>
+        <Field label="Type CLEAR to confirm" htmlFor="chat-clear-confirmation" hint="This cannot be undone.">
+          <Input id="chat-clear-confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder="CLEAR" autoComplete="off" />
+        </Field>
+        <Button type="button" variant="danger" loading={clearBusy} disabled={!canClear} onClick={clear}><Trash2 className="size-4" />Clear group chats</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">Affected students, advisors and examiners get one notification, and the clearing is recorded in the audit log with your name, the scope and the counts.</p>
+    </CardContent>
+  </Card>;
 }
 
 function Metric({ icon: Icon, label, value, detail }) {
