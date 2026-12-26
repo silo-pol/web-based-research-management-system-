@@ -458,11 +458,13 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
       return runApiAction(() => meetingService.groupAlert({ projectId, ...payload }), 'Could not schedule group meeting.');
     }
     return transact((draft) => {
-    const project = draft.projects.find((item) => item.id === projectId && item.advisorId === actorId);
-    const advisor = draft.users.find((user) => user.id === actorId && user.role === ROLES.ADVISOR && user.status === USER_STATUS.ACTIVE);
+    const organizer = draft.users.find((user) => user.id === actorId && [ROLES.ADVISOR, ROLES.EXAMINER].includes(user.role) && user.status === USER_STATUS.ACTIVE);
+    const channel = organizer?.role;
+    const project = draft.projects.find((item) => item.id === projectId
+      && (channel === ROLES.EXAMINER ? item.examinerId === actorId : item.advisorId === actorId));
     const topic = payload.topic?.trim() ?? '';
     const startsAt = new Date(`${payload.date}T${payload.time}`);
-    if (!project || !advisor) return fail('Only the assigned advisor can schedule a meeting in this project group chat.', 'FORBIDDEN');
+    if (!project || !organizer) return fail('Only the assigned advisor or examiner can schedule a meeting in this project group chat.', 'FORBIDDEN');
     if (!payload.date || !payload.time || !Number.isFinite(startsAt.getTime()) || startsAt.getTime() <= Date.now() || !topic) {
       return fail('Enter a future meeting date and time and a meeting topic.', 'INVALID_MEETING');
     }
@@ -487,7 +489,7 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
     const message = {
       id: uid('message'),
       projectId,
-      channel: ROLES.ADVISOR,
+      channel,
       fromId: actorId,
       body: `Meeting reminder: ${topic} — ${payload.date} at ${payload.time}.`,
       type: 'meeting_alert',
@@ -496,7 +498,7 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
       readBy: [],
     };
     draft.messages.push(message);
-    studentIds.forEach((studentId) => notify(draft, studentId, NOTIFICATION_TYPE.MESSAGE, `${advisor.name} scheduled a group meeting for “${project.title}” on ${payload.date} at ${payload.time}.`, '/app/messages'));
+    studentIds.forEach((studentId) => notify(draft, studentId, NOTIFICATION_TYPE.MESSAGE, `${organizer.name} scheduled a group meeting for “${project.title}” on ${payload.date} at ${payload.time}.`, '/app/messages'));
     audit(draft, actorId, ENTITY_TYPE.PROJECT, project.id, AUDIT_ACTION.CREATE, `Scheduled group meeting: ${topic}`);
     return { ok: true, data: { meetingId, message } };
     });
@@ -511,9 +513,15 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
     }
     return transact((draft) => {
     const meeting = draft.meetings.find((item) => item.meetingId === meetingId);
-    const project = meeting && draft.projects.find((item) => item.id === meeting.projectId && item.advisorId === actorId);
-    const advisor = draft.users.find((user) => user.id === actorId && user.role === ROLES.ADVISOR && user.status === USER_STATUS.ACTIVE);
-    if (!meeting || !project || !advisor) return fail('Only the assigned advisor can record this group meeting attendance.', 'FORBIDDEN');
+    const organizer = draft.users.find((user) => user.id === actorId && [ROLES.ADVISOR, ROLES.EXAMINER].includes(user.role) && user.status === USER_STATUS.ACTIVE);
+    const project = meeting && draft.projects.find((item) => item.id === meeting.projectId
+      && (organizer?.role === ROLES.EXAMINER ? item.examinerId === actorId : item.advisorId === actorId));
+    // Only the organizer who scheduled the meeting marks its attendance, so
+    // advisor-channel and examiner-channel records stay separate.
+    const organizerId = meeting?.recordedBy ?? meeting?.recordedById ?? null;
+    if (!meeting || !project || !organizer || (organizerId && organizerId !== actorId)) {
+      return fail('Only the assigned advisor or examiner who scheduled this meeting can record its group attendance.', 'FORBIDDEN');
+    }
     const attendanceRecords = draft.meetings.filter((item) => item.meetingId === meetingId && item.projectId === project.id);
     const validAttendance = ['Attended', 'Absent', 'Excused'];
     if (!attendanceRecords.length || attendanceRecords.some((item) => !validAttendance.includes(attendanceByStudent?.[item.userId]))) {

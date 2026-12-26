@@ -138,13 +138,19 @@ async function sendGroupMeetingAlert(req, res, next) {
 
     if (!projectId) return error(res, 'projectId is required.', 'VALIDATION_ERROR');
 
+    // The assigned advisor schedules in the advisor channel and the assigned
+    // examiner in the examiner channel; the organizer (recordedById) keeps
+    // the two channels' meetings and attendance separate.
+    const channel = req.user.role;
     const project = await prisma.project.findFirst({
-      where: { id: projectId, advisorId: actorId },
+      where: channel === 'examiner'
+        ? { id: projectId, examinerId: actorId }
+        : { id: projectId, advisorId: actorId },
     });
     if (!project) {
       return error(
         res,
-        'Only the assigned advisor can schedule a meeting in this project group chat.',
+        `Only the assigned ${channel} can schedule a meeting in this project group chat.`,
         'FORBIDDEN',
         403,
       );
@@ -186,7 +192,7 @@ async function sendGroupMeetingAlert(req, res, next) {
       const message = await tx.message.create({
         data: {
           projectId,
-          channel: 'advisor',
+          channel,
           fromId: actorId,
           body: `Meeting reminder: ${trimmedTopic} — ${date} at ${time}.`,
           type: 'meeting_alert',
@@ -221,7 +227,7 @@ async function sendGroupMeetingAlert(req, res, next) {
 
     const io = req.app.get('io');
     if (io) {
-      io.to(`${projectId}:advisor`).emit('new-message', result.message);
+      io.to(`${projectId}:${channel}`).emit('new-message', result.message);
       io.to(`project:${projectId}`).emit('new-message', result.message);
       studentIds.forEach((uid) => {
         io.to(`user:${uid}`).emit('new-message', result.message);
@@ -258,10 +264,18 @@ async function saveGroupAttendance(req, res, next) {
     }
 
     const project = attendanceRecords[0].project;
-    if (!project || project.advisorId !== actorId) {
+    // Only the organizer who scheduled the meeting (the assigned advisor for
+    // advisor-channel meetings, the assigned examiner for examiner-channel
+    // meetings) can mark its attendance.
+    const organizerId = attendanceRecords[0].recordedById;
+    const isAssignedOrganizer = project
+      && organizerId === actorId
+      && (req.user.role === 'examiner' ? project.examinerId === actorId : project.advisorId === actorId)
+      && attendanceRecords.every((item) => item.recordedById === organizerId);
+    if (!isAssignedOrganizer) {
       return error(
         res,
-        'Only the assigned advisor can record this group meeting attendance.',
+        `Only the assigned ${req.user.role} who scheduled this meeting can record its group attendance.`,
         'FORBIDDEN',
         403,
       );

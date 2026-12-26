@@ -13,8 +13,8 @@ router.use(authenticate);
 
 router.get('/', listMeetings);
 router.post('/', authorize('student', 'advisor'), recordMeeting);
-router.post('/group-alert', authorize('advisor'), sendGroupMeetingAlert);
-router.patch('/:meetingId/attendance', authorize('advisor'), saveGroupAttendance);
+router.post('/group-alert', authorize('advisor', 'examiner'), sendGroupMeetingAlert);
+router.patch('/:meetingId/attendance', authorize('advisor', 'examiner'), saveGroupAttendance);
 router.get('/project/:projectId', getProjectMeetings);
 
 module.exports = router;

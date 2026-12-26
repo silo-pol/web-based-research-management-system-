@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Bell, CalendarPlus, CheckCheck, ChevronDown, Mail, Paperclip, Pin, PinOff, Send, Settings as SettingsIcon, UserRound, Users } from 'lucide-react';
+import { Bell, CalendarPlus, CheckCheck, ClipboardCheck, Mail, Paperclip, Pin, PinOff, Send, Settings as SettingsIcon, UserRound, Users } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { useTheme } from '@/context/ThemeContext';
@@ -10,11 +10,11 @@ import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { VideoConference } from '@/components/ai/VideoConference';
+import { AttendanceCheckModal, ScheduleMeetingModal } from '@/components/domain/MeetingTools';
 import { authService, messageService } from '@/lib/apiService';
 import { Field } from '@/components/ui/Field';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
-import { Textarea } from '@/components/ui/Textarea';
 import { NotificationItem } from '@/components/domain/NotificationItem';
 import { UserCell } from '@/components/domain/UserCell';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -38,6 +38,8 @@ export function MessagingPage() {
   const [meetingForm, setMeetingForm] = useState({ date: '', time: '', topic: '' });
   const [meetingBusy, setMeetingBusy] = useState(false);
   const [attendanceBusyId, setAttendanceBusyId] = useState(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [attendanceOpen, setAttendanceOpen] = useState(false);
   // Real-time extra messages from socket (not yet in DataContext)
   const [socketMessages, setSocketMessages] = useState([]);
   const allRooms = projects.flatMap((project) => {
@@ -83,7 +85,7 @@ export function MessagingPage() {
     : [];
   const isAdvisor = room && currentUser.id === room.advisorId && currentUser.role === room.channel;
   const canManageRoom = isAdvisor && [ROLES.ADVISOR, ROLES.EXAMINER].includes(currentUser.role);
-  const roomMeetings = room ? Object.values((meetings ?? []).filter((item) => item.projectId === room.project.id && item.meetingId)
+  const roomMeetings = room ? Object.values((meetings ?? []).filter((item) => item.projectId === room.project.id && item.meetingId && ((item.recordedBy ?? item.recordedById ?? null) === room.advisorId || (!(item.recordedBy ?? item.recordedById) && room.channel === ROLES.ADVISOR)))
     .reduce((groups, item) => {
       (groups[item.meetingId] ??= []).push(item);
       return groups;
@@ -138,6 +140,7 @@ export function MessagingPage() {
     if (!result.ok) { toast.error(result.error); return; }
     toast.success('Meeting alert sent to the project group.');
     setMeetingForm({ date: '', time: '', topic: '' });
+    setScheduleOpen(false);
   };
   const saveAttendance = async (meetingId, attendance) => {
     setAttendanceBusyId(meetingId);
@@ -174,22 +177,22 @@ export function MessagingPage() {
                   canStart={canManageRoom}
                   currentUserName={currentUser.name}
                   socket={socket}
-                />
+                  onAttendanceCheck={canManageRoom ? () => setAttendanceOpen(true) : undefined}
+                >
+                  {canManageRoom && <>
+                    <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-0" leftIcon={ClipboardCheck} onClick={() => setAttendanceOpen(true)} aria-label="Attendance check">
+                      Attendance Check
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-0" leftIcon={CalendarPlus} onClick={() => setScheduleOpen(true)} aria-label="Set meeting schedule">
+                      Set Meeting Schedule
+                    </Button>
+                  </>}
+                </VideoConference>
               </div>
             )}
             {studentChannels.length > 1 && <div className="mt-3 flex gap-2" role="group" aria-label="Chat with project advisor">{studentChannels.map((item) => <Button key={item.key} type="button" size="sm" variant={item.channel === room.channel ? 'primary' : 'outline'} onClick={() => selectRoom(item)}>Chat with {item.channel === ROLES.ADVISOR ? 'advisor' : 'examiner'}</Button>)}</div>}
           </CardHeader>
           <div className="flex-1 space-y-3 overflow-y-auto p-4">
-            {currentUser.role === ROLES.ADVISOR && isAdvisor && <details className="group rounded-lg border border-primary/30 bg-primary-soft p-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                <span className="flex items-center gap-2"><CalendarPlus className="size-4" />Send a group meeting alert</span>
-                <ChevronDown className="size-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
-              </summary>
-              <form onSubmit={sendMeetingAlert} className="mt-3">
-                <div className="grid gap-3 sm:grid-cols-3"><Field label="Date" htmlFor="meeting-alert-date" required><Input id="meeting-alert-date" type="date" required value={meetingForm.date} onChange={(event) => setMeetingForm({ ...meetingForm, date: event.target.value })} /></Field><Field label="Time" htmlFor="meeting-alert-time" required><Input id="meeting-alert-time" type="time" required value={meetingForm.time} onChange={(event) => setMeetingForm({ ...meetingForm, time: event.target.value })} /></Field><Field label="Meeting topic" htmlFor="meeting-alert-topic" required><Input id="meeting-alert-topic" required value={meetingForm.topic} onChange={(event) => setMeetingForm({ ...meetingForm, topic: event.target.value })} /></Field></div>
-                <Button className="mt-3" size="sm" type="submit" loading={meetingBusy} disabled={!meetingForm.date || !meetingForm.time || !meetingForm.topic.trim()}>Send meeting reminder</Button>
-              </form>
-            </details>}
             {thread.length ? thread.map((message) => {
               const own = message.fromId === currentUser.id;
               const sender = users.find((user) => user.id === message.fromId);
@@ -201,7 +204,6 @@ export function MessagingPage() {
                 <time className={`mt-1 block text-[10px] ${own ? 'text-white/70' : 'text-muted-foreground'}`}>{formatDateTime(message.createdAt)}</time>
               </div></div>;
             }) : <EmptyState icon={Mail} title="Start the group conversation" description="Messages are visible only to this project group and its assigned advisor." />}
-            {currentUser.role === ROLES.ADVISOR && isAdvisor && roomMeetings.map((records) => <GroupMeetingAttendance key={records[0].meetingId} records={records} users={users} onSave={saveAttendance} busy={attendanceBusyId === records[0].meetingId} />)}
           </div>
           <form onSubmit={submit} className="space-y-2 border-t border-border p-3">
             <div className="flex gap-2"><Input value={body} onChange={(event) => setBody(event.target.value)} placeholder="Write a message to this project group..." aria-label="Message" /><Button type="submit" aria-label="Send message" disabled={!body.trim() && !file}><Send className="size-4" /><span className="hidden sm:inline">Send</span></Button></div>
@@ -210,31 +212,28 @@ export function MessagingPage() {
         </> : <div className="grid flex-1 place-items-center p-6"><EmptyState icon={Users} title="No group chat selected" description="Chats are created from project teams and assigned advisor roles." /></div>}
       </Card>
     </div>
+    {room && canManageRoom && <>
+      <ScheduleMeetingModal
+        open={scheduleOpen}
+        onClose={() => setScheduleOpen(false)}
+        form={meetingForm}
+        onFormChange={setMeetingForm}
+        onSubmit={sendMeetingAlert}
+        busy={meetingBusy}
+        channelLabel={room.channel}
+      />
+      <AttendanceCheckModal
+        open={attendanceOpen}
+        onClose={() => setAttendanceOpen(false)}
+        meetings={roomMeetings}
+        users={users}
+        onSave={saveAttendance}
+        busyId={attendanceBusyId}
+        onSchedule={() => { setAttendanceOpen(false); setScheduleOpen(true); }}
+        channelLabel={room.channel}
+      />
+    </>}
   </>;
-}
-
-function GroupMeetingAttendance({ records, users, onSave, busy }) {
-  const meetingId = records[0].meetingId;
-  const statusKey = records.map((record) => `${record.userId}:${record.attendance}`).join('|');
-  const pendingCount = records.filter((record) => record.attendance === 'Pending').length;
-  const [attendance, setAttendance] = useState(() => Object.fromEntries(records.map((record) => [record.userId, record.attendance === 'Pending' ? '' : record.attendance])));
-  useEffect(() => {
-    setAttendance(Object.fromEntries(records.map((record) => [record.userId, record.attendance === 'Pending' ? '' : record.attendance])));
-  }, [meetingId, statusKey]);
-  const submit = (event) => {
-    event.preventDefault();
-    void onSave(meetingId, attendance);
-  };
-  return <Card><details className="group">
-    <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-      <span className="min-w-0"><span className="block text-sm font-semibold">Attendance · {records[0].topic}</span><span className="mt-1 block text-xs text-muted-foreground">{records[0].date} · {records[0].time} · {pendingCount ? `${pendingCount} pending` : 'Recorded'}</span></span>
-      <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" />
-    </summary>
-    <CardContent><form onSubmit={submit} className="space-y-3">
-      {records.map((record) => <Field key={record.userId} label={users.find((user) => user.id === record.userId)?.name ?? 'Former student'} htmlFor={`attendance-${meetingId}-${record.userId}`}><Select id={`attendance-${meetingId}-${record.userId}`} value={attendance[record.userId] ?? ''} onChange={(event) => setAttendance((current) => ({ ...current, [record.userId]: event.target.value }))} required><option value="">Select attendance</option><option>Attended</option><option>Absent</option><option>Excused</option></Select></Field>)}
-      <Button size="sm" type="submit" loading={busy} disabled={records.some((record) => !attendance[record.userId])}>Save group attendance</Button>
-    </form></CardContent>
-  </details></Card>;
 }
 
 export function ProfilePage() { const {currentUser}=useAuth(); const {updateProfile}=useData(); const toast=useToast(); const [form,setForm]=useState({name:currentUser.name,email:currentUser.email,phone:currentUser.phone??'',department:currentUser.department??'',idNumber:currentUser.idNumber??''}); const change=key=>e=>setForm(f=>({...f,[key]:e.target.value})); const save=async(e)=>{e.preventDefault();const result=await updateProfile(currentUser.id,form);if(result.ok)toast.success('Profile updated.');else toast.error(result.error);}; return <><PageHeader title="Profile" description="Your account details." /><Card><CardHeader><CardTitle>Personal information</CardTitle></CardHeader><CardContent><form onSubmit={save} className="grid max-w-2xl gap-4 sm:grid-cols-2"><div className="sm:col-span-2"><UserCell user={currentUser} secondary={ROLE_LABELS[currentUser.role]} /></div>{[['name','Full name'],['email','Email address'],['phone','Phone'],['department','Department'],['idNumber','Student / Staff ID']].map(([key,label])=><Field key={key} label={label} htmlFor={`profile-${key}`}><Input id={`profile-${key}`} value={form[key]} onChange={change(key)} /></Field>)}<p className="text-xs text-muted-foreground sm:col-span-2">Last sign-in: {formatDateTime(currentUser.lastLogin)}</p><div className="sm:col-span-2"><Button type="submit">Save profile</Button></div></form></CardContent></Card></>; }

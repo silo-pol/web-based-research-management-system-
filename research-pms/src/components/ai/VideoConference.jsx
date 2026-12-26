@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Video, VideoOff, X, ExternalLink, Loader, AlertTriangle } from 'lucide-react';
+import { Video, VideoOff, X, ExternalLink, Loader, AlertTriangle, ClipboardCheck } from 'lucide-react';
 import { videoService } from '@/lib/apiService';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
@@ -208,7 +208,7 @@ function JitsiFrame({ domain, roomName, displayName, jwt, directUrl, onClose }) 
   );
 }
 
-export function VideoConference({ projectId, projectTitle, canStart, currentUserName, socket }) {
+export function VideoConference({ projectId, projectTitle, canStart, currentUserName, socket, onAttendanceCheck, children }) {
   const [modal, setModal] = useState(false); // 'start' | false
   const [topic, setTopic] = useState('');
   const [starting, setStarting] = useState(false);
@@ -389,6 +389,9 @@ export function VideoConference({ projectId, projectTitle, canStart, currentUser
             )}
           </>
         )}
+
+        {/* Attendance Check / Set Meeting Schedule, beside Start Video Meeting */}
+        {children}
       </div>
 
       {/* Start meeting modal */}
@@ -433,7 +436,12 @@ export function VideoConference({ projectId, projectTitle, canStart, currentUser
                 <p className="text-xs text-muted-foreground">{projectTitle}</p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {canStart && onAttendanceCheck && (
+                <Button type="button" variant="outline" size="sm" leftIcon={ClipboardCheck} onClick={onAttendanceCheck} aria-label="Attendance check">
+                  Attendance Check
+                </Button>
+              )}
               <a
                 href={`https://${domain}/${activeRoom.roomName}#config.startWithAudioMuted=true&userInfo.displayName=${encodeURIComponent(JSON.stringify(currentUserName || 'Participant'))}`}
                 target="_blank"
