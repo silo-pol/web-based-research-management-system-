@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { Archive, BarChart3, Bell, BookOpenCheck, ClipboardCheck, ClipboardList, FileText, FolderKanban, Gauge, MessageSquare, ScrollText, Settings, Shield, UserPlus, UserRound, Users } from 'lucide-react';
+import { Archive, BarChart3, Bell, BookOpenCheck, ClipboardCheck, ClipboardList, FileText, Flag, FolderKanban, Gauge, Inbox, MessageSquare, ScrollText, Settings, Shield, UserPlus, UserRound, Users } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { ROLE_HOME, ROLE_LABELS, ROLES, ROUTES } from '@/data/constants';
 import { Avatar } from '@/components/ui/Avatar';
@@ -17,21 +17,21 @@ const NAV = {
   [ROLES.ADVISOR]: [
     ['Overview', [['Dashboard', ROLE_HOME[ROLES.ADVISOR], Gauge], ['Assigned Projects', ROUTES.assignedProjects, FolderKanban]]],
     ['Review Work', [['Progress Reviews', ROUTES.progressReviews, ClipboardList], ['Assessments', ROUTES.assessments, ClipboardCheck]]],
-    ['Communication', [['Messages', ROUTES.messages, MessageSquare], ['Notifications', ROUTES.notifications, Bell]]],
+    ['Communication', [['Messages', ROUTES.messages, MessageSquare], ['Reports to Department', ROUTES.departmentReports, Flag], ['Notifications', ROUTES.notifications, Bell]]],
   ],
   [ROLES.EXAMINER]: [
     ['Overview', [['Dashboard', ROLE_HOME[ROLES.EXAMINER], Gauge], ['Assigned Assessments', ROUTES.assessments, ClipboardCheck]]],
-    ['Communication', [['Messages', ROUTES.messages, MessageSquare], ['Notifications', ROUTES.notifications, Bell]]],
+    ['Communication', [['Messages', ROUTES.messages, MessageSquare], ['Reports to Department', ROUTES.departmentReports, Flag], ['Notifications', ROUTES.notifications, Bell]]],
   ],
   [ROLES.ADMIN]: [
     ['Overview', [['Dashboard', ROLE_HOME[ROLES.ADMIN], Gauge], ['Projects', ROUTES.allProjects, FolderKanban]]],
     ['Department Work', [['Title Reviews', ROUTES.titleReviews, ClipboardCheck], ['Advisor Assignment', ROUTES.advisorAssignment, UserPlus], ['Reports', ROUTES.reports, BarChart3]]],
-    ['Communication', [['Notifications', ROUTES.notifications, Bell]]],
+    ['Communication', [['Department Reports', ROUTES.departmentReports, Inbox], ['Notifications', ROUTES.notifications, Bell]]],
   ],
   [ROLES.SYSADMIN]: [
     ['Overview', [['Dashboard', ROLE_HOME[ROLES.SYSADMIN], Gauge], ['Past Projects Archive', ROUTES.historicalProjects, Archive]]],
     ['Administration', [['User Management', ROUTES.users, Users], ['Audit Logs', ROUTES.auditLogs, ScrollText], ['System Settings', ROUTES.systemSettings, Settings]]],
-    ['Communication', [['Notifications', ROUTES.notifications, Bell]]],
+    ['Communication', [['Department Reports', ROUTES.departmentReports, Inbox], ['Notifications', ROUTES.notifications, Bell]]],
   ],
 };
 

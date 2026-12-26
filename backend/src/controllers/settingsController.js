@@ -88,10 +88,12 @@ async function updateSettings(req, res, next) {
         body.gradingWeights?.examiner ?? body.examinerWeight ?? current.examinerWeight,
       );
 
-      if (!Number.isFinite(supW) || !Number.isFinite(exW) || supW <= 0 || exW <= 0 || supW + exW !== 100) {
+      // Official St. Mary's forms fix the split at advisor 50 + examiner 50
+      // (OF/SMU/013 and OF/UGP/014), so the weights are no longer editable.
+      if (supW !== 50 || exW !== 50) {
         return error(
           res,
-          'Advisor and examiner grading weights must be positive and total 100.',
+          "Grading weights are fixed by the official St. Mary's assessment forms: advisor 50 and examiner 50.",
           'INVALID_GRADING_WEIGHTS',
         );
       }

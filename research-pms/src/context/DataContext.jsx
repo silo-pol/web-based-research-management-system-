@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createSeedData } from '@/data/mockData';
-import { ASSESSMENT_STATUS, AUDIT_ACTION, DEFAULT_PROJECT_DURATION_DAYS, DOCUMENT_FILE_EXTENSIONS, ENTITY_TYPE, MAX_FILE_SIZE_BYTES, MILESTONES, NOTIFICATION_TYPE, PROJECT_PHASE, PROGRESS_STATUS, PROJECT_STATUS, PROPOSAL_STATUS, ROLE_LABELS, ROLES, TITLE_STATUS, USER_STATUS, setDepartments } from '@/data/constants';
+import { ASSESSMENT_STATUS, AUDIT_ACTION, DEFAULT_PROJECT_DURATION_DAYS, DEPT_REPORT_CATEGORY, DEPT_REPORT_PRIORITY, DEPT_REPORT_STATUS, DOCUMENT_FILE_EXTENSIONS, ENTITY_TYPE, MAX_FILE_SIZE_BYTES, MILESTONES, NOTIFICATION_TYPE, OFFICIAL_ASSESSMENT, PROJECT_PHASE, PROGRESS_STATUS, PROJECT_STATUS, PROPOSAL_STATUS, ROLE_LABELS, ROLES, TITLE_STATUS, USER_STATUS, gradeForMark, officialRubricFor, setDepartments } from '@/data/constants';
 import { browserStorageAdapter } from '@/data/storageAdapter';
 import { simulateLatency } from '@/lib/async';
 import { uid } from '@/lib/format';
@@ -9,6 +9,7 @@ import { useToast } from '@/context/ToastContext';
 import { TOKEN_KEY } from '@/lib/api';
 import {
   adminService,
+  departmentReportService,
   documentService,
   evaluationService,
   historicalProjectService,
@@ -673,21 +674,14 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
     }
 
     const assessmentRole = expectedRole;
-    const weights = draft.settings.gradingWeights ?? { advisor: 50, examiner: 50 };
-    const allocation = Number(weights[assessmentRole]);
-    const rubric = Array.isArray(payload.rubric) ? payload.rubric : [];
+    // Official St. Mary's criteria are fixed (OF/SMU/013 advisor,
+    // OF/UGP/014 examiner); any rubric sent by the client is ignored.
+    const official = OFFICIAL_ASSESSMENT[assessmentRole];
+    const allocation = official.allocation;
+    const rubric = officialRubricFor(assessmentRole);
     const students = [...new Set([project.ownerId, ...(project.memberIds ?? [])])];
     const existing = draft.evaluations.find((item) => item.projectId === project.id && item.evaluatorId === evaluatorId);
     if (existing?.status === ASSESSMENT_STATUS.SUBMITTED) return fail('Submitted assessments are locked and cannot be overwritten.', 'ASSESSMENT_LOCKED');
-    if (!Number.isFinite(allocation) || allocation <= 0) return fail('The grading allocation is invalid. Ask an administrator to review grading weights.', 'INVALID_WEIGHT');
-    if (!rubric.length || rubric.some((criterion) => !criterion.id || !criterion.label?.trim() || !Number.isFinite(Number(criterion.maxMark)) || Number(criterion.maxMark) <= 0)) {
-      return fail('Add valid assessment criteria and maximum marks before saving.', 'INVALID_RUBRIC');
-    }
-    if (new Set(rubric.map((criterion) => criterion.id)).size !== rubric.length) return fail('Assessment criteria must have unique identifiers.', 'INVALID_RUBRIC');
-    const rubricMaximum = Math.round(rubric.reduce((sum, criterion) => sum + Number(criterion.maxMark), 0) * 100) / 100;
-    if (submit && rubricMaximum !== allocation) {
-      return fail(`Your criteria must total exactly ${allocation} marks before submission.`, 'RUBRIC_TOTAL_MISMATCH');
-    }
 
     const studentAssessments = {};
     for (const studentId of students) {
@@ -708,7 +702,7 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
       }
       studentAssessments[studentId] = {
         marks,
-        feedback: String(current.feedback ?? '').trim(),
+        feedback: String(current.feedback ?? '').trim().slice(0, 2000),
       };
     }
 
@@ -722,6 +716,7 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
       status: submit ? ASSESSMENT_STATUS.SUBMITTED : ASSESSMENT_STATUS.DRAFT,
       rubric: rubric.map((criterion) => ({ ...criterion, label: criterion.label.trim(), description: String(criterion.description ?? '').trim(), maxMark: Number(criterion.maxMark) })),
       studentAssessments,
+      comments: String(payload.comments ?? '').trim().slice(0, 2000),
       submittedAt: submit ? timestamp : existing?.submittedAt ?? null,
       updatedAt: timestamp,
     };
@@ -751,6 +746,7 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
             advisorMark,
             examinerMark,
             finalMark: Math.round((advisorMark + examinerMark) * 100) / 100,
+            grade: gradeForMark(advisorMark + examinerMark),
             advisorFeedback: advisorAssessment.studentAssessments[studentId]?.feedback ?? '',
             examinerFeedback: examinerAssessment.studentAssessments[studentId]?.feedback ?? '',
             overallFeedback: 'This numerical result combines the independently submitted advisor and examiner assessments.',
@@ -765,7 +761,7 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
         project.finalScore = results.find((result) => result.studentId === project.ownerId)?.finalMark ?? null;
         project.updatedAt = now;
         for (const result of results) {
-          notify(draft, result.studentId, NOTIFICATION_TYPE.EVALUATION, `Both assessments are complete. Your ${project.phase ?? PROJECT_PHASE.SENIOR_I} result is published: ${result.finalMark}/100.`, `/app/projects/${project.id}`);
+          notify(draft, result.studentId, NOTIFICATION_TYPE.EVALUATION, `Both assessments are complete. Your ${project.phase ?? PROJECT_PHASE.SENIOR_I} result is published: ${result.finalMark}/100 (Grade ${result.grade}).`, `/app/projects/${project.id}`);
         }
         draft.users.filter((user) => user.role === ROLES.ADMIN && user.status === USER_STATUS.ACTIVE).forEach((admin) => {
           notify(draft, admin.id, NOTIFICATION_TYPE.EVALUATION, `Advisor and examiner grades are complete for ${project.phase ?? PROJECT_PHASE.SENIOR_I}: “${project.title}”. Individual results are available in administrative reports.`, '/app/reports');
@@ -1206,19 +1202,13 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
     if (!actor) return fail('Only an active system administrator can update system settings.', 'FORBIDDEN');
     const nextSettings = { ...draft.settings, ...patch };
     if (patch.gradingWeights) {
+      // Official St. Mary's forms fix the split at advisor 50 + examiner 50.
       const advisor = Number(patch.gradingWeights.advisor);
       const examiner = Number(patch.gradingWeights.examiner);
-      if (![advisor, examiner].every((weight) => Number.isFinite(weight) && weight > 0) || advisor + examiner !== 100) {
-        return fail('Advisor and examiner grading weights must be positive and total 100.', 'INVALID_GRADING_WEIGHTS');
+      if (advisor !== 50 || examiner !== 50) {
+        return fail("Grading weights are fixed by the official St. Mary's assessment forms: advisor 50 and examiner 50.", 'INVALID_GRADING_WEIGHTS');
       }
-      const currentWeights = draft.settings.gradingWeights ?? { advisor: 50, examiner: 50 };
-      const weightsChanged = advisor !== Number(currentWeights.advisor) || examiner !== Number(currentWeights.examiner);
-      const hasIncompleteAssessment = draft.evaluations.some((assessment) => assessment.status !== ASSESSMENT_STATUS.SUBMITTED
-        || !draft.evaluations.some((counterpart) => counterpart.projectId === assessment.projectId && counterpart.evaluatorRole !== assessment.evaluatorRole && counterpart.status === ASSESSMENT_STATUS.SUBMITTED));
-      if (weightsChanged && hasIncompleteAssessment) {
-        return fail('Grading weights cannot change while a phase has an incomplete evaluator assessment.', 'GRADING_WEIGHTS_LOCKED');
-      }
-      nextSettings.gradingWeights = { advisor, examiner };
+      nextSettings.gradingWeights = { advisor: 50, examiner: 50 };
     }
     if (Array.isArray(patch.departments)) {
       const normalized = Array.from(new Set(patch.departments.map((item) => String(item ?? '').trim()).filter(Boolean)));
@@ -1263,6 +1253,107 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
     });
   }, [runApiAction, transact]);
 
+  /* Department reports: advisor/examiner <-> department admin channel. */
+  const createDepartmentReport = useCallback(async (payload, actorId) => {
+    if (hasAuthToken()) {
+      return runApiAction(() => departmentReportService.create(payload), 'Could not send department report.');
+    }
+    return transact((draft) => {
+    const actor = draft.users.find((user) => user.id === actorId);
+    if (!actor || actor.status !== USER_STATUS.ACTIVE || ![ROLES.ADVISOR, ROLES.EXAMINER].includes(actor.role)) {
+      return fail('Only advisors and examiners can send reports to the department.', 'FORBIDDEN');
+    }
+    const subject = String(payload.subject ?? '').trim().slice(0, 160);
+    const message = String(payload.message ?? '').trim().slice(0, 5000);
+    if (!subject) return fail('A subject is required.', 'VALIDATION_ERROR', 'subject');
+    if (!message) return fail('A message is required.', 'VALIDATION_ERROR', 'message');
+    const category = Object.values(DEPT_REPORT_CATEGORY).includes(payload.category) ? payload.category : DEPT_REPORT_CATEGORY.OTHER;
+    const priority = Object.values(DEPT_REPORT_PRIORITY).includes(payload.priority) ? payload.priority : DEPT_REPORT_PRIORITY.NORMAL;
+    let project = null;
+    if (payload.projectId) {
+      project = draft.projects.find((item) => item.id === payload.projectId);
+      const assigned = project && ((actor.role === ROLES.ADVISOR && project.advisorId === actorId)
+        || (actor.role === ROLES.EXAMINER && project.examinerId === actorId));
+      if (!assigned) return fail('You can only attach a project assigned to you.', 'FORBIDDEN');
+    }
+    const now = new Date().toISOString();
+    const report = {
+      id: uid('dept-report'),
+      senderId: actorId,
+      senderRole: actor.role,
+      subject,
+      category,
+      priority,
+      projectId: project?.id ?? null,
+      message,
+      status: DEPT_REPORT_STATUS.OPEN,
+      replies: [],
+      createdAt: now,
+      updatedAt: now,
+      resolvedAt: null,
+    };
+    draft.departmentReports = [report, ...(draft.departmentReports ?? [])];
+    draft.users.filter((user) => user.role === ROLES.ADMIN && user.status === USER_STATUS.ACTIVE).forEach((admin) => {
+      notify(draft, admin.id, NOTIFICATION_TYPE.DEPARTMENT_REPORT, `${actor.name} (${actor.role}) sent a department report: “${subject}”.`, '/app/department-reports');
+    });
+    audit(draft, actorId, ENTITY_TYPE.DEPARTMENT_REPORT, report.id, AUDIT_ACTION.CREATE, `Sent department report (${category}, ${priority}): ${subject}`);
+    return { ok: true, data: report };
+    });
+  }, [runApiAction, transact]);
+
+  const replyDepartmentReport = useCallback(async (reportId, body, actorId) => {
+    if (hasAuthToken()) {
+      return runApiAction(() => departmentReportService.reply(reportId, body), 'Could not send reply.');
+    }
+    return transact((draft) => {
+    const actor = draft.users.find((user) => user.id === actorId);
+    const report = (draft.departmentReports ?? []).find((item) => item.id === reportId);
+    if (!report) return fail('Department report not found.', 'NOT_FOUND');
+    const isAdmin = [ROLES.ADMIN, ROLES.SYSADMIN].includes(actor?.role);
+    if (!actor || actor.status !== USER_STATUS.ACTIVE || (!isAdmin && report.senderId !== actorId)) {
+      return fail("You don't have permission to reply to this report.", 'FORBIDDEN');
+    }
+    const text = String(body ?? '').trim().slice(0, 5000);
+    if (!text) return fail('A reply message is required.', 'VALIDATION_ERROR', 'body');
+    const now = new Date().toISOString();
+    report.replies = [...(report.replies ?? []), { id: uid('dept-reply'), reportId: report.id, authorId: actorId, body: text, createdAt: now }];
+    if (isAdmin && report.status === DEPT_REPORT_STATUS.OPEN) report.status = DEPT_REPORT_STATUS.IN_PROGRESS;
+    report.updatedAt = now;
+    if (isAdmin) {
+      notify(draft, report.senderId, NOTIFICATION_TYPE.DEPARTMENT_REPORT, `Department admin replied to your report: “${report.subject}”.`, '/app/department-reports');
+    } else {
+      draft.users.filter((user) => user.role === ROLES.ADMIN && user.status === USER_STATUS.ACTIVE).forEach((admin) => {
+        notify(draft, admin.id, NOTIFICATION_TYPE.DEPARTMENT_REPORT, `${actor.name} replied on department report: “${report.subject}”.`, '/app/department-reports');
+      });
+    }
+    audit(draft, actorId, ENTITY_TYPE.DEPARTMENT_REPORT, report.id, AUDIT_ACTION.UPDATE, `Replied to department report: ${report.subject}`);
+    return { ok: true, data: report };
+    });
+  }, [runApiAction, transact]);
+
+  const setDepartmentReportStatus = useCallback(async (reportId, status, actorId) => {
+    if (hasAuthToken()) {
+      return runApiAction(() => departmentReportService.setStatus(reportId, status), 'Could not update report status.');
+    }
+    return transact((draft) => {
+    const actor = draft.users.find((user) => user.id === actorId);
+    if (!actor || ![ROLES.ADMIN, ROLES.SYSADMIN].includes(actor.role) || actor.status !== USER_STATUS.ACTIVE) {
+      return fail('Only department administrators can change a report status.', 'FORBIDDEN');
+    }
+    if (!Object.values(DEPT_REPORT_STATUS).includes(status)) return fail('Choose a valid report status.', 'VALIDATION_ERROR');
+    const report = (draft.departmentReports ?? []).find((item) => item.id === reportId);
+    if (!report) return fail('Department report not found.', 'NOT_FOUND');
+    const now = new Date().toISOString();
+    report.status = status;
+    report.resolvedAt = status === DEPT_REPORT_STATUS.RESOLVED ? now : null;
+    report.updatedAt = now;
+    notify(draft, report.senderId, NOTIFICATION_TYPE.DEPARTMENT_REPORT, `Your department report “${report.subject}” is now ${status.replace('_', ' ')}.`, '/app/department-reports');
+    audit(draft, actorId, ENTITY_TYPE.DEPARTMENT_REPORT, report.id, AUDIT_ACTION.UPDATE, `Marked department report ${status}: ${report.subject}`);
+    return { ok: true, data: report };
+    });
+  }, [runApiAction, transact]);
+
+
   const recordReportActivity = useCallback(async (actorId, action, detail) => {
     if (hasAuthToken()) {
       return runApiAction(() => reportService.recordActivity(action, detail), 'Could not record report activity.');
@@ -1305,7 +1396,8 @@ export function DataProvider({ children, storageAdapter = browserStorageAdapter 
     saveHistoricalProject, uploadHistoricalDocument, importHistoricalProjects,
     deleteDocument, sendMessage, markMessagesRead, markNotificationRead,
     markAllNotificationsRead, updateProfile, updateSettings, updateDepartments, updatePreferences, recordReportActivity,
-  }), [data, loading, ready, submitTitle, reviewTitle, assignAdvisor, forwardTitleAdjustments, updateProjectGroup, assignExaminer, submitProposal, reviewProposal, submitProgressReport, reviewProgressReport, saveAssessment, submitFinalProject, recordMeeting, sendGroupMeetingAlert, saveGroupMeetingAttendance, toggleChatPin, hideGroupChat, addUser, addUsers, updateUser, setUserStatus, deleteUserAccount, addDocument, deleteDocument, saveHistoricalProject, uploadHistoricalDocument, importHistoricalProjects, sendMessage, markMessagesRead, markNotificationRead, markAllNotificationsRead, updateProfile, updateSettings, updateDepartments, updatePreferences, recordReportActivity]);
+    createDepartmentReport, replyDepartmentReport, setDepartmentReportStatus,
+  }), [data, loading, ready, submitTitle, reviewTitle, assignAdvisor, forwardTitleAdjustments, updateProjectGroup, assignExaminer, submitProposal, reviewProposal, submitProgressReport, reviewProgressReport, saveAssessment, submitFinalProject, recordMeeting, sendGroupMeetingAlert, saveGroupMeetingAttendance, toggleChatPin, hideGroupChat, addUser, addUsers, updateUser, setUserStatus, deleteUserAccount, addDocument, deleteDocument, saveHistoricalProject, uploadHistoricalDocument, importHistoricalProjects, sendMessage, markMessagesRead, markNotificationRead, markAllNotificationsRead, updateProfile, updateSettings, updateDepartments, updatePreferences, recordReportActivity, createDepartmentReport, replyDepartmentReport, setDepartmentReportStatus]);
 
   return <DataContext.Provider value={value}>{ready ? children : <div role="status" className="p-6 text-sm text-muted-foreground">Loading saved progress…</div>}</DataContext.Provider>;
 }

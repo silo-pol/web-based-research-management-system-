@@ -379,14 +379,14 @@ export function createSeedData(now = Date.now()) {
   const evaluations = [
     {
       id: 'ev-p2-advisor', projectId: 'p-2', evaluatorId: 'u-meron', evaluatorRole: 'advisor', allocation: 50,
-      status: 'Submitted', rubric: [{ id: 'research', label: 'Research quality', maxMark: 25, description: '' }, { id: 'delivery', label: 'Project delivery', maxMark: 25, description: '' }],
-      studentAssessments: { 'u-hana': { marks: { research: 22, delivery: 20 }, feedback: 'Clear research framing and thoughtful analysis.' } },
+      status: 'Submitted', rubric: [{ id: 'attendance', label: 'Attendance', maxMark: 15, description: 'Attendance and participation during the project period (15%).' }, { id: 'document', label: 'Document', maxMark: 35, description: 'Quality and completeness of the project document (35%).' }],
+      studentAssessments: { 'u-hana': { marks: { attendance: 13, document: 29 }, feedback: 'Clear research framing and thoughtful analysis.' } },
       submittedAt: ago(10), comments: '',
     },
     {
       id: 'ev-p2-examiner', projectId: 'p-2', evaluatorId: 'u-samuel', evaluatorRole: 'examiner', allocation: 50,
-      status: 'Submitted', rubric: [{ id: 'research', label: 'Research quality', maxMark: 25, description: '' }, { id: 'delivery', label: 'Project delivery', maxMark: 25, description: '' }],
-      studentAssessments: { 'u-hana': { marks: { research: 24, delivery: 22 }, feedback: 'Strong corpus construction and a clear comparison of transformer and LSTM models.' } },
+      status: 'Submitted', rubric: [{ id: 'presentation', label: 'Presentation', maxMark: 15, description: 'Presentation and defence of the project (15%).' }, { id: 'document', label: 'Document', maxMark: 35, description: 'Quality and completeness of the project document (35%).' }],
+      studentAssessments: { 'u-hana': { marks: { presentation: 14, document: 32 }, feedback: 'Strong corpus construction and a clear comparison of transformer and LSTM models.' } },
       submittedAt: ago(10), comments: '',
     },
   ];
@@ -397,6 +397,7 @@ export function createSeedData(now = Date.now()) {
     advisorMark: 42,
     examinerMark: 46,
     finalMark: 88,
+    grade: 'B',
     advisorFeedback: 'Clear research framing and thoughtful analysis.',
     examinerFeedback: 'Strong corpus construction and a clear comparison of transformer and LSTM models.',
     overallFeedback: 'The error analysis could be deeper, but the report and defense were well organized.',
@@ -470,6 +471,32 @@ export function createSeedData(now = Date.now()) {
     log('a-8', 'u-yohannes', ENTITY_TYPE.TITLE, 't-1', AUDIT_ACTION.CREATE, 'Submitted project title', ago(78), null, TITLE_STATUS.PENDING),
   ];
 
+  const departmentReports = [
+    {
+      id: 'dr-1',
+      senderId: 'u-alemayehu',
+      senderRole: ROLES.ADVISOR,
+      subject: 'Defense schedule for Senior I groups',
+      category: 'schedule_defense',
+      priority: 'normal',
+      projectId: 'p-1',
+      message: 'Please confirm the defense date and room for the Senior I groups so students can prepare their presentations.',
+      status: 'in_progress',
+      replies: [
+        {
+          id: 'drr-1',
+          reportId: 'dr-1',
+          authorId: 'u-rahel',
+          body: 'Thank you Doctor. The schedule will be published this week; I will update this report once rooms are assigned.',
+          createdAt: ago(2),
+        },
+      ],
+      createdAt: ago(3),
+      updatedAt: ago(2),
+      resolvedAt: null,
+    },
+  ];
+
   return {
     users,
     titles,
@@ -483,6 +510,7 @@ export function createSeedData(now = Date.now()) {
     notifications,
     messages,
     historicalProjects: [],
+    departmentReports,
     pinnedChats: [],
     hiddenChats: [],
     meetings,

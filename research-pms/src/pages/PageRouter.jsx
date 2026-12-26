@@ -12,6 +12,7 @@ import { AuditLogsPage, SystemDashboard, SystemSettingsPage, UserManagementPage 
 import { HistoricalProjectsPage } from '@/pages/HistoricalProjectsPage';
 import { AssignedProjectsPage, ProgressReviewsPage, AdvisorDashboard } from '@/pages/AdvisorPages';
 import { AssessmentPage, AssessmentQueuePage } from '@/pages/AssessmentPages';
+import { DepartmentReportsPage } from '@/pages/DepartmentReportsPage';
 
 const rolePages = new Map([
   [ROUTES.dashboardStudent, { Page: StudentDashboard, roles: [ROLES.STUDENT] }],
@@ -36,6 +37,7 @@ const rolePages = new Map([
   [ROUTES.users, { Page: UserManagementPage, roles: [ROLES.SYSADMIN] }],
   [ROUTES.auditLogs, { Page: AuditLogsPage, roles: [ROLES.SYSADMIN] }],
   [ROUTES.systemSettings, { Page: SystemSettingsPage, roles: [ROLES.SYSADMIN] }],
+  [ROUTES.departmentReports, { Page: DepartmentReportsPage, roles: [ROLES.ADVISOR, ROLES.EXAMINER, ROLES.ADMIN, ROLES.SYSADMIN] }],
   [ROUTES.messages, { Page: MessagingPage }],
   [ROUTES.notifications, { Page: NotificationsPage }],
   [ROUTES.profile, { Page: ProfilePage }],

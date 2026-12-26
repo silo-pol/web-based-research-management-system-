@@ -2,6 +2,7 @@ const prisma = require('../config/database');
 const { success, error, notFound } = require('../utils/response');
 const { createNotification, createAuditLog } = require('../utils/notifications');
 const { mapProjectPhase } = require('../utils/mappers');
+const { officialAssessmentFor, officialRubricFor, gradeForMark } = require('../utils/assessmentCriteria');
 
 const USER_PUBLIC_SELECT = {
   id: true,
@@ -87,7 +88,10 @@ async function getProjectEvaluations(req, res, next) {
     return success(res, {
       projectId,
       evaluations: isStudent ? [] : evaluations,
-      publishedResults,
+      publishedResults: publishedResults.map((result) => ({
+        ...result,
+        grade: result.grade || gradeForMark(result.finalMark),
+      })),
     });
   } catch (err) {
     next(err);
@@ -98,7 +102,6 @@ async function saveAssessment(req, res, next) {
   try {
     const {
       projectId,
-      rubric = [],
       studentAssessments = {},
       comments = '',
       submit = false,
@@ -132,47 +135,13 @@ async function saveAssessment(req, res, next) {
       return error(res, 'Submitted assessments are locked and cannot be overwritten.', 'ASSESSMENT_LOCKED');
     }
 
-    const settings = await prisma.systemSettings.findUnique({ where: { id: 'singleton' } });
-    const allocation =
-      expectedRole === 'advisor'
-        ? Number(settings?.advisorWeight ?? 50)
-        : Number(settings?.examinerWeight ?? 50);
-
-    if (!Number.isFinite(allocation) || allocation <= 0) {
-      return error(
-        res,
-        'The grading allocation is invalid. Ask an administrator to review grading weights.',
-        'INVALID_WEIGHT',
-      );
-    }
-
-    if (
-      !Array.isArray(rubric)
-      || !rubric.length
-      || rubric.some(
-        (c) =>
-          !c?.id
-          || !String(c.label || '').trim()
-          || !Number.isFinite(Number(c.maxMark))
-          || Number(c.maxMark) <= 0,
-      )
-    ) {
-      return error(res, 'Add valid assessment criteria and maximum marks before saving.', 'INVALID_RUBRIC');
-    }
-
-    if (new Set(rubric.map((c) => c.id)).size !== rubric.length) {
-      return error(res, 'Assessment criteria must have unique identifiers.', 'INVALID_RUBRIC');
-    }
-
-    const rubricMaximum =
-      Math.round(rubric.reduce((sum, c) => sum + Number(c.maxMark), 0) * 100) / 100;
-    if (submit && rubricMaximum !== allocation) {
-      return error(
-        res,
-        `Your criteria must total exactly ${allocation} marks before submission.`,
-        'RUBRIC_TOTAL_MISMATCH',
-      );
-    }
+    // Official St. Mary's criteria are fixed by form OF/SMU/013 (advisor)
+    // and OF/UGP/014 (examiner): two criteria totalling 50 marks each.
+    // Any rubric sent by the client is ignored so the official criteria
+    // cannot be altered from the browser.
+    const official = officialAssessmentFor(expectedRole);
+    const allocation = official.allocation;
+    const rubric = officialRubricFor(expectedRole);
 
     const students = [...new Set([project.ownerId, ...(project.memberIds || [])])];
     const sanitizedAssessments = {};
@@ -201,7 +170,7 @@ async function saveAssessment(req, res, next) {
       }
       sanitizedAssessments[studentId] = {
         marks,
-        feedback: String(current.feedback || '').trim(),
+        feedback: String(current.feedback || '').trim().slice(0, 2000),
       };
     }
 
@@ -227,7 +196,7 @@ async function saveAssessment(req, res, next) {
           rubric: cleanRubric,
           studentAssessments: sanitizedAssessments,
           submittedAt: submit ? now : null,
-          comments: String(comments || '').trim(),
+          comments: String(comments || '').trim().slice(0, 2000),
         },
         update: {
           allocation,
@@ -235,7 +204,7 @@ async function saveAssessment(req, res, next) {
           rubric: cleanRubric,
           studentAssessments: sanitizedAssessments,
           submittedAt: submit ? now : existing?.submittedAt || null,
-          comments: String(comments || '').trim(),
+          comments: String(comments || '').trim().slice(0, 2000),
         },
         include: { evaluator: { select: USER_PUBLIC_SELECT } },
       });
@@ -339,6 +308,7 @@ async function publishResults(req, res, next) {
         const advisorMark = calcMark(advisorAssessment, studentId);
         const examinerMark = calcMark(examinerAssessment, studentId);
         const finalMark = Math.round((advisorMark + examinerMark) * 100) / 100;
+        const grade = gradeForMark(finalMark);
 
         const record = await tx.publishedResult.upsert({
           where: { projectId_studentId: { projectId: project.id, studentId } },
@@ -348,6 +318,7 @@ async function publishResults(req, res, next) {
             advisorMark,
             examinerMark,
             finalMark,
+            grade,
             advisorFeedback: advisorAssessment.studentAssessments?.[studentId]?.feedback || '',
             examinerFeedback: examinerAssessment.studentAssessments?.[studentId]?.feedback || '',
             overallFeedback:
@@ -359,6 +330,7 @@ async function publishResults(req, res, next) {
             advisorMark,
             examinerMark,
             finalMark,
+            grade,
             advisorFeedback: advisorAssessment.studentAssessments?.[studentId]?.feedback || '',
             examinerFeedback: examinerAssessment.studentAssessments?.[studentId]?.feedback || '',
             overallFeedback:
@@ -403,7 +375,7 @@ async function publishResults(req, res, next) {
           tx,
           r.studentId,
           'evaluation',
-          `Both assessments are complete. Your ${phaseLabel} result is published: ${r.finalMark}/100.`,
+          `Both assessments are complete. Your ${phaseLabel} result is published: ${r.finalMark}/100 (Grade ${r.grade || gradeForMark(r.finalMark)}).`,
           `/app/projects/${project.id}`,
           project.id,
         );

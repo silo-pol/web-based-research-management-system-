@@ -4,7 +4,7 @@ import { AlertTriangle, BarChart3, CheckCircle2, ClipboardCheck, FolderKanban, U
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { useToast } from '@/context/ToastContext';
-import { ASSESSMENT_STATUS, DEPARTMENTS, PROJECT_PHASE, PROJECT_STATUS, PROPOSAL_STATUS, ROLES, ROUTES, TITLE_STATUS, USER_STATUS } from '@/data/constants';
+import { ASSESSMENT_STATUS, DEPARTMENTS, PROJECT_PHASE, PROJECT_STATUS, PROPOSAL_STATUS, ROLES, ROUTES, TITLE_STATUS, USER_STATUS, gradeForMark } from '@/data/constants';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { assessTitleOriginality } from '@/lib/titleOriginality';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -265,9 +265,10 @@ export function ReportsPage() {
         Project: project.title,
         Student: users.find((user) => user.id === studentId)?.name ?? '',
         Department: project.department,
-        'Advisor grade': advisor ? assessmentMark(advisor) : 'Pending',
-        'Examiner grade': examiner ? assessmentMark(examiner) : 'Pending',
-        'Final grade': result?.finalMark ?? 'Pending both submissions',
+        'Advisor mark /50 (OF/SMU/013)': advisor ? assessmentMark(advisor) : 'Pending',
+        'Examiner mark /50 (OF/UGP/014)': examiner ? assessmentMark(examiner) : 'Pending',
+        'Final mark /100': result?.finalMark ?? 'Pending both submissions',
+        Grade: result ? (result.grade ?? gradeForMark(result.finalMark)) : 'Pending both submissions',
         'Grades submitted': advisor && examiner ? 'Both' : advisor ? 'Advisor' : 'Examiner',
       };
     });
@@ -280,7 +281,8 @@ export function ReportsPage() {
       Department: project.department,
       Status: project.status,
       Progress: `${project.progress ?? 0}%`,
-      'Final numerical mark': publishedResults.find((result) => result.projectId === project.id && result.studentId === studentId)?.finalMark ?? '',
+      'Final mark /100': publishedResults.find((result) => result.projectId === project.id && result.studentId === studentId)?.finalMark ?? '',
+      Grade: (() => { const r = publishedResults.find((result) => result.projectId === project.id && result.studentId === studentId); return r ? (r.grade ?? gradeForMark(r.finalMark)) : ''; })(),
     }));
   }), [type, filteredTitles, filteredProjects, filteredProposals, users, evaluations, publishedResults, department, from, to]);
   const columns = rows.length ? Object.keys(rows[0]).map((key) => ({ key, label: key })) : [];

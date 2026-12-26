@@ -73,6 +73,9 @@ export const ROUTES = Object.freeze({
   auditLogs: '/app/audit-logs',
   systemSettings: '/app/system-settings',
 
+  // Advisor / examiner <-> department admin
+  departmentReports: '/app/department-reports',
+
   // Shared
   messages: '/app/messages',
   notifications: '/app/notifications',
@@ -131,6 +134,95 @@ export const PROJECT_PHASE = Object.freeze({
 export const ASSESSMENT_STATUS = Object.freeze({
   DRAFT: 'Draft',
   SUBMITTED: 'Submitted',
+});
+
+/**
+ * Official St. Mary's University senior project assessment criteria.
+ * Advisor form OF/SMU/013:  Attendance 15% + Document 35% = 50%
+ * Examiner form OF/UGP/014: Presentation 15% + Document 35% = 50%
+ * Combined final mark: advisor 50 + examiner 50 = 100%, with a letter grade.
+ * These are fixed by the university forms and are not editable in the UI;
+ * the backend enforces the same rubric server-side.
+ */
+export const OFFICIAL_ASSESSMENT = Object.freeze({
+  [ROLES.ADVISOR]: Object.freeze({
+    formNumber: 'OF/SMU/013',
+    formTitle: "Senior Project Evaluation Form (Advisor's)",
+    allocation: 50,
+    criteria: Object.freeze([
+      Object.freeze({ id: 'attendance', label: 'Attendance', maxMark: 15, description: 'Attendance and participation during the project period (15%).' }),
+      Object.freeze({ id: 'document', label: 'Document', maxMark: 35, description: 'Quality and completeness of the project document (35%).' }),
+    ]),
+  }),
+  [ROLES.EXAMINER]: Object.freeze({
+    formNumber: 'OF/UGP/014',
+    formTitle: "Senior Project Evaluation Form (Examiner's)",
+    allocation: 50,
+    criteria: Object.freeze([
+      Object.freeze({ id: 'presentation', label: 'Presentation', maxMark: 15, description: 'Presentation and defence of the project (15%).' }),
+      Object.freeze({ id: 'document', label: 'Document', maxMark: 35, description: 'Quality and completeness of the project document (35%).' }),
+    ]),
+  }),
+});
+
+export const officialRubricFor = (role) =>
+  (OFFICIAL_ASSESSMENT[role]?.criteria ?? []).map((criterion) => ({ ...criterion }));
+
+/** Conventional letter-grade scale applied to the combined mark out of 100. */
+export const gradeForMark = (finalMark) => {
+  const mark = Number(finalMark);
+  if (!Number.isFinite(mark)) return null;
+  if (mark >= 90) return 'A';
+  if (mark >= 80) return 'B';
+  if (mark >= 70) return 'C';
+  if (mark >= 60) return 'D';
+  return 'F';
+};
+
+/* ------------------------------------------------------------------ */
+/* Department reports (advisor/examiner <-> department admin)          */
+/* ------------------------------------------------------------------ */
+
+export const DEPT_REPORT_CATEGORY = Object.freeze({
+  ASSESSMENT_ISSUE: 'assessment_issue',
+  STUDENT_GROUP_ISSUE: 'student_group_issue',
+  SCHEDULE_DEFENSE: 'schedule_defense',
+  DOCUMENT_PROBLEM: 'document_problem',
+  OTHER: 'other',
+});
+
+export const DEPT_REPORT_CATEGORY_LABELS = Object.freeze({
+  [DEPT_REPORT_CATEGORY.ASSESSMENT_ISSUE]: 'Assessment issue',
+  [DEPT_REPORT_CATEGORY.STUDENT_GROUP_ISSUE]: 'Student / group issue',
+  [DEPT_REPORT_CATEGORY.SCHEDULE_DEFENSE]: 'Schedule / defense',
+  [DEPT_REPORT_CATEGORY.DOCUMENT_PROBLEM]: 'Document problem',
+  [DEPT_REPORT_CATEGORY.OTHER]: 'Other',
+});
+
+export const DEPT_REPORT_PRIORITY = Object.freeze({
+  LOW: 'low',
+  NORMAL: 'normal',
+  HIGH: 'high',
+  URGENT: 'urgent',
+});
+
+export const DEPT_REPORT_PRIORITY_LABELS = Object.freeze({
+  [DEPT_REPORT_PRIORITY.LOW]: 'Low',
+  [DEPT_REPORT_PRIORITY.NORMAL]: 'Normal',
+  [DEPT_REPORT_PRIORITY.HIGH]: 'High',
+  [DEPT_REPORT_PRIORITY.URGENT]: 'Urgent',
+});
+
+export const DEPT_REPORT_STATUS = Object.freeze({
+  OPEN: 'open',
+  IN_PROGRESS: 'in_progress',
+  RESOLVED: 'resolved',
+});
+
+export const DEPT_REPORT_STATUS_LABELS = Object.freeze({
+  [DEPT_REPORT_STATUS.OPEN]: 'Open',
+  [DEPT_REPORT_STATUS.IN_PROGRESS]: 'In progress',
+  [DEPT_REPORT_STATUS.RESOLVED]: 'Resolved',
 });
 
 /**
@@ -208,6 +300,7 @@ export const ENTITY_TYPE = Object.freeze({
   SETTINGS: 'Settings',
   REPORT: 'Report',
   SESSION: 'Session',
+  DEPARTMENT_REPORT: 'DepartmentReport',
 });
 
 export const NOTIFICATION_TYPE = Object.freeze({
@@ -220,6 +313,7 @@ export const NOTIFICATION_TYPE = Object.freeze({
   EVALUATION: 'evaluation',
   MESSAGE: 'message',
   SYSTEM: 'system',
+  DEPARTMENT_REPORT: 'department_report',
 });
 
 /* ------------------------------------------------------------------ */
@@ -276,6 +370,14 @@ export const STATUS_TONE = Object.freeze({
   [AUDIT_ACTION.ACTIVATE]: 'success',
   [AUDIT_ACTION.DEACTIVATE]: 'danger',
   [AUDIT_ACTION.EXPORT]: 'neutral',
+  // Department reports
+  Open: 'warning',
+  'In progress': 'primary',
+  Resolved: 'success',
+  Urgent: 'danger',
+  High: 'warning',
+  Normal: 'neutral',
+  Low: 'neutral',
 });
 
 export const ROLE_TONE = Object.freeze({
@@ -296,6 +398,7 @@ export const NOTIFICATION_TONE = Object.freeze({
   [NOTIFICATION_TYPE.EVALUATION]: 'accent',
   [NOTIFICATION_TYPE.MESSAGE]: 'info',
   [NOTIFICATION_TYPE.SYSTEM]: 'neutral',
+  [NOTIFICATION_TYPE.DEPARTMENT_REPORT]: 'accent',
 });
 
 /* ------------------------------------------------------------------ */
@@ -345,11 +448,12 @@ export const PERMISSIONS = Object.freeze({
       'Provide feedback',
       'Monitor assigned projects',
       'Review progress reports',
+      'Send reports to the department admin',
     ],
     restricted: ['Cannot manage system users', 'Cannot modify administrative reports'],
   },
   [ROLES.EXAMINER]: {
-    allowed: ['Access assigned projects', 'Evaluate final submissions', 'Submit scores and comments'],
+    allowed: ['Access assigned projects', 'Evaluate final submissions', 'Submit scores and comments', 'Send reports to the department admin'],
     restricted: ['Cannot edit project submissions', 'Cannot manage proposals'],
   },
   [ROLES.ADMIN]: {
@@ -359,6 +463,7 @@ export const PERMISSIONS = Object.freeze({
       'Generate reports',
       'Monitor project activities',
       'Manage project workflows',
+      'Receive and resolve advisor/examiner reports',
     ],
     restricted: ['Cannot modify system configurations'],
   },

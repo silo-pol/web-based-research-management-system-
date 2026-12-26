@@ -36,6 +36,8 @@ async function main() {
   await prisma.titleCheck.deleteMany();
   await prisma.videoRoomParticipant.deleteMany();
   await prisma.videoRoom.deleteMany();
+  await prisma.departmentReportReply.deleteMany();
+  await prisma.departmentReport.deleteMany();
   await prisma.notification.deleteMany();
   await prisma.message.deleteMany();
   await prisma.meetingAttendance.deleteMany();
@@ -166,12 +168,12 @@ async function main() {
   console.log('✓ Feedback seeded');
 
   // ── Evaluations ───────────────────────────────────────────────────
-  await prisma.evaluation.create({ data: { id: 'ev-p2-supervisor', projectId: 'p-2', evaluatorId: 'u-meron', evaluatorRole: 'advisor', allocation: 50, status: 'Submitted', rubric: [{ id: 'research', label: 'Research quality', maxMark: 25, description: '' }, { id: 'delivery', label: 'Project delivery', maxMark: 25, description: '' }], studentAssessments: { 'u-hana': { marks: { research: 22, delivery: 20 }, feedback: 'Clear research framing and thoughtful analysis.' } }, submittedAt: ago(10), comments: '' } });
-  await prisma.evaluation.create({ data: { id: 'ev-p2-examiner', projectId: 'p-2', evaluatorId: 'u-samuel', evaluatorRole: 'examiner', allocation: 50, status: 'Submitted', rubric: [{ id: 'research', label: 'Research quality', maxMark: 25, description: '' }, { id: 'delivery', label: 'Project delivery', maxMark: 25, description: '' }], studentAssessments: { 'u-hana': { marks: { research: 24, delivery: 22 }, feedback: 'Strong corpus construction and a clear comparison of transformer and LSTM models.' } }, submittedAt: ago(10), comments: '' } });
+  await prisma.evaluation.create({ data: { id: 'ev-p2-supervisor', projectId: 'p-2', evaluatorId: 'u-meron', evaluatorRole: 'advisor', allocation: 50, status: 'Submitted', rubric: [{ id: 'attendance', label: 'Attendance', maxMark: 15, description: 'Attendance and participation during the project period (15%).' }, { id: 'document', label: 'Document', maxMark: 35, description: 'Quality and completeness of the project document (35%).' }], studentAssessments: { 'u-hana': { marks: { attendance: 13, document: 29 }, feedback: 'Clear research framing and thoughtful analysis.' } }, submittedAt: ago(10), comments: '' } });
+  await prisma.evaluation.create({ data: { id: 'ev-p2-examiner', projectId: 'p-2', evaluatorId: 'u-samuel', evaluatorRole: 'examiner', allocation: 50, status: 'Submitted', rubric: [{ id: 'presentation', label: 'Presentation', maxMark: 15, description: 'Presentation and defence of the project (15%).' }, { id: 'document', label: 'Document', maxMark: 35, description: 'Quality and completeness of the project document (35%).' }], studentAssessments: { 'u-hana': { marks: { presentation: 14, document: 32 }, feedback: 'Strong corpus construction and a clear comparison of transformer and LSTM models.' } }, submittedAt: ago(10), comments: '' } });
   console.log('✓ Evaluations seeded');
 
   // ── Published Results ─────────────────────────────────────────────
-  await prisma.publishedResult.create({ data: { id: 'result-p2-hana', projectId: 'p-2', studentId: 'u-hana', advisorMark: 42, examinerMark: 46, finalMark: 88, advisorFeedback: 'Clear research framing and thoughtful analysis.', examinerFeedback: 'Strong corpus construction and a clear comparison of transformer and LSTM models.', overallFeedback: 'The error analysis could be deeper, but the report and defense were well organized.', publishedAt: ago(10) } });
+  await prisma.publishedResult.create({ data: { id: 'result-p2-hana', projectId: 'p-2', studentId: 'u-hana', advisorMark: 42, examinerMark: 46, finalMark: 88, grade: 'B', advisorFeedback: 'Clear research framing and thoughtful analysis.', examinerFeedback: 'Strong corpus construction and a clear comparison of transformer and LSTM models.', overallFeedback: 'The error analysis could be deeper, but the report and defense were well organized.', publishedAt: ago(10) } });
   console.log('✓ Published results seeded');
 
   // ── Messages ──────────────────────────────────────────────────────
@@ -187,6 +189,11 @@ async function main() {
     await prisma.message.create({ data: { ...m, readBy: [], type: 'text' } });
   }
   console.log('✓ Messages seeded');
+
+  // ── Department reports ────────────────────────────────────────────
+  await prisma.departmentReport.create({ data: { id: 'dr-1', senderId: 'u-alemayehu', senderRole: 'advisor', subject: 'Defense schedule for Senior I groups', category: 'schedule_defense', priority: 'normal', projectId: 'p-1', message: 'Please confirm the defense date and room for the Senior I groups so students can prepare their presentations.', status: 'in_progress', createdAt: ago(3), updatedAt: ago(2) } });
+  await prisma.departmentReportReply.create({ data: { id: 'drr-1', reportId: 'dr-1', authorId: 'u-rahel', body: 'Thank you Doctor. The schedule will be published this week; I will update this report once rooms are assigned.', createdAt: ago(2) } });
+  console.log('✓ Department reports seeded');
 
   // ── Meetings ──────────────────────────────────────────────────────
   await prisma.meetingAttendance.create({ data: { id: 'mtg-1', projectId: 'p-1', userId: 'u-yohannes', date: dateOnly(ago(8)), topic: 'System design review', attendance: 'Attended', notes: 'Reviewed the ER diagram and agreed on the next implementation milestone.', createdAt: ago(8) } });

@@ -81,6 +81,28 @@ enum NotificationType {
   evaluation
   message
   system
+  department_report
+}
+
+enum DeptReportCategory {
+  assessment_issue
+  student_group_issue
+  schedule_defense
+  document_problem
+  other
+}
+
+enum DeptReportPriority {
+  low
+  normal
+  high
+  urgent
+}
+
+enum DeptReportStatus {
+  open
+  in_progress
+  resolved
 }
 
 enum AttendanceStatus {
@@ -134,6 +156,7 @@ enum EntityType {
   Settings
   Report
   Session
+  DepartmentReport
 }
 
 // ================================================================
@@ -181,6 +204,8 @@ model User {
   videoRoomParticipants VideoRoomParticipant[]
   publishedResults    PublishedResult[]
   chatPreferences     ChatPreference[]
+  departmentReports   DepartmentReport[] @relation("DeptReportSender")
+  departmentReportReplies DepartmentReportReply[] @relation("DeptReportReplyAuthor")
 
   @@map("users")
 }
@@ -273,6 +298,7 @@ model Project {
   notifications   Notification[]
   publishedResults PublishedResult[]
   chatPreferences ChatPreference[]
+  departmentReports DepartmentReport[]
 
   @@map("projects")
 }
@@ -408,6 +434,7 @@ model PublishedResult {
   advisorMark       Float
   examinerMark      Float
   finalMark         Float
+  grade             String?  // letter grade from finalMark (A/B/C/D/F); null on pre-existing rows
   advisorFeedback   String   @db.Text @default("")
   examinerFeedback  String   @db.Text @default("")
   overallFeedback   String   @db.Text @default("")
@@ -678,4 +705,45 @@ model ChatPreference {
 
   @@unique([userId, projectId, channel])
   @@map("chat_preferences")
+}
+
+// ================================================================
+// DEPARTMENT REPORTS (advisor/examiner <-> department admin)
+// ================================================================
+
+model DepartmentReport {
+  id         String             @id @default(uuid())
+  senderId   String
+  senderRole String             // 'advisor' | 'examiner'
+  subject    String
+  category   DeptReportCategory @default(other)
+  priority   DeptReportPriority @default(normal)
+  projectId  String?
+  message    String             @db.Text
+  status     DeptReportStatus   @default(open)
+  resolvedAt DateTime?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  sender  User                    @relation("DeptReportSender", fields: [senderId], references: [id])
+  project Project?                @relation(fields: [projectId], references: [id])
+  replies DepartmentReportReply[]
+
+  @@index([senderId])
+  @@index([status])
+  @@map("department_reports")
+}
+
+model DepartmentReportReply {
+  id        String   @id @default(uuid())
+  reportId  String
+  authorId  String
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+
+  report DepartmentReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  author User             @relation("DeptReportReplyAuthor", fields: [authorId], references: [id])
+
+  @@index([reportId])
+  @@map("department_report_replies")
 }

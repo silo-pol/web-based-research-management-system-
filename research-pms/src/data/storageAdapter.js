@@ -15,13 +15,14 @@ const DATA_ARRAYS = [
   'meetings',
   'auditLogs',
   'historicalProjects',
+  'departmentReports',
   'pinnedChats',
   'hiddenChats',
 ];
 
 function isStoredData(data) {
   return data
-    && DATA_ARRAYS.filter((key) => !['historicalProjects', 'pinnedChats', 'hiddenChats'].includes(key)).every((key) => Array.isArray(data[key]))
+    && DATA_ARRAYS.filter((key) => !['historicalProjects', 'departmentReports', 'pinnedChats', 'hiddenChats'].includes(key)).every((key) => Array.isArray(data[key]))
     && data.settings
     && typeof data.settings === 'object'
     && Array.isArray(data.settings.departments);
@@ -44,6 +45,7 @@ export function createBrowserStorageAdapter(getStorage = () => window.localStora
       return {
         ...saved.data,
         historicalProjects: saved.data.historicalProjects ?? [],
+        departmentReports: saved.data.departmentReports ?? [],
         pinnedChats: saved.data.pinnedChats ?? [],
         hiddenChats: saved.data.hiddenChats ?? [],
       };

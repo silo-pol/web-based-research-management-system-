@@ -246,3 +246,12 @@ export const videoService = {
     wrap(api.get(`/video/rooms/project/${projectId}`)),
   endRoom: (roomId) => wrap(api.patch(`/video/rooms/${roomId}/end`)),
 };
+
+// ── Department reports (advisor/examiner <-> department admin) ────
+export const departmentReportService = {
+  list: (params) => wrap(api.get('/department-reports', { params })),
+  get: (id) => wrap(api.get(`/department-reports/${id}`)),
+  create: (data) => wrap(api.post('/department-reports', data)),
+  reply: (id, body) => wrap(api.post(`/department-reports/${id}/replies`, { body })),
+  setStatus: (id, status) => wrap(api.patch(`/department-reports/${id}/status`, { status })),
+};

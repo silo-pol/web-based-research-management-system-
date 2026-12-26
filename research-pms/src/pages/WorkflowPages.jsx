@@ -4,7 +4,7 @@ import { Activity, Archive, ArrowRight, BookOpen, CalendarDays, Check, CheckCirc
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { useToast } from '@/context/ToastContext';
-import { DEPARTMENTS, DOCUMENT_FILE_EXTENSIONS, LIFECYCLE_STAGES, MILESTONES, PROGRESS_STATUS, PROJECT_PHASE, PROJECT_STATUS, PROPOSAL_STATUS, ROLE_HOME, ROLES, ROUTES, TITLE_STATUS, USER_STATUS } from '@/data/constants';
+import { DEPARTMENTS, DOCUMENT_FILE_EXTENSIONS, LIFECYCLE_STAGES, MILESTONES, PROGRESS_STATUS, PROJECT_PHASE, PROJECT_STATUS, PROPOSAL_STATUS, ROLE_HOME, ROLES, ROUTES, TITLE_STATUS, USER_STATUS, gradeForMark } from '@/data/constants';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
@@ -453,7 +453,7 @@ export function StudentDashboard() {
                   <div key={phase.id} className="rounded-lg bg-surface-2/70 p-3.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-medium">{phase.phase ?? PROJECT_PHASE.SENIOR_I}</span>
-                      {result ? <strong className="rh-mono font-medium">{result.finalMark}/100</strong> : <StatusBadge status={phase.status === PROJECT_STATUS.FINAL_SUBMITTED ? 'Assessment in Progress' : phase.status} />}
+                      {result ? <strong className="rh-mono font-medium">{result.finalMark}/100 · {result.grade ?? gradeForMark(result.finalMark)}</strong> : <StatusBadge status={phase.status === PROJECT_STATUS.FINAL_SUBMITTED ? 'Assessment in Progress' : phase.status} />}
                     </div>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{result ? 'Published combined advisor and examiner mark' : 'Your individual result appears after both evaluators submit.'}</p>
                     {result && <Link className="mt-2 inline-flex min-h-11 items-center text-xs font-semibold text-primary hover:underline sm:min-h-0" to={ROUTES.projectDetail(phase.id)}>View feedback and result details</Link>}

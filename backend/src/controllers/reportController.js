@@ -3,6 +3,7 @@ const prisma = require('../config/database');
 const { success, error } = require('../utils/response');
 const { createAuditLog } = require('../utils/notifications');
 const { mapProjectStatus, mapProjectPhase, mapTitleStatus, mapProposalStatus } = require('../utils/mappers');
+const { gradeForMark } = require('../utils/assessmentCriteria');
 
 async function getOverview(req, res, next) {
   try {
@@ -206,6 +207,7 @@ async function getStudentsReport(req, res, next) {
             advisorMark: true,
             examinerMark: true,
             finalMark: true,
+            grade: true,
             publishedAt: true,
           },
         },
@@ -255,7 +257,7 @@ async function getStudentsReport(req, res, next) {
           nextReportDue: p.nextReportDue,
           reportCount: p._count.progressReports,
         })),
-        publishedResults: student.publishedResults,
+        publishedResults: student.publishedResults.map((r) => ({ ...r, grade: r.grade || gradeForMark(r.finalMark) })),
       };
     });
 

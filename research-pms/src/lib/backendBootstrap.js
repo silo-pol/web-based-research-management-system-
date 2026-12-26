@@ -137,6 +137,14 @@ function normalizeEvaluation(e) {
   };
 }
 
+function normalizeDepartmentReport(r) {
+  if (!r) return r;
+  return {
+    ...r,
+    replies: Array.isArray(r.replies) ? r.replies : [],
+  };
+}
+
 function normalizeNotification(n) {
   if (!n) return n;
   return {
@@ -155,7 +163,7 @@ export async function loadBackendData() {
     const [
       meRes, usersRes, studentsRes, projectsRes, titlesRes, proposalsRes,
       reportsRes, docsRes, meetingsRes, evalRes,
-      notifRes, auditRes, settingsRes, historicalRes, chatPrefsRes,
+      notifRes, auditRes, settingsRes, historicalRes, chatPrefsRes, deptReportsRes,
     ] = await Promise.allSettled([
       api.get('/auth/me'),
       api.get('/users?limit=500'),
@@ -172,6 +180,7 @@ export async function loadBackendData() {
       api.get('/settings'),
       api.get('/historical-projects'),
       api.get('/messages/preferences'),
+      api.get('/department-reports'),
     ]);
 
     const getVal = (settled, fallback = []) => {
@@ -196,6 +205,7 @@ export async function loadBackendData() {
     const rawSettings = getVal(settingsRes, {});
     const rawHistorical = getVal(historicalRes, []);
     const rawChatPrefs = getVal(chatPrefsRes, { pinnedChats: [], hiddenChats: [] });
+    const rawDeptReports = getVal(deptReportsRes, []);
 
     // Load messages – fetch rooms then threads per room
     let messages = [];
@@ -288,15 +298,14 @@ export async function loadBackendData() {
       notifications,
       auditLogs,
       historicalProjects: Array.isArray(rawHistorical) ? rawHistorical : [],
+      departmentReports: (Array.isArray(rawDeptReports) ? rawDeptReports : []).map(normalizeDepartmentReport),
       pinnedChats: Array.isArray(rawChatPrefs?.pinnedChats) ? rawChatPrefs.pinnedChats : [],
       hiddenChats: Array.isArray(rawChatPrefs?.hiddenChats) ? rawChatPrefs.hiddenChats : [],
       settings: {
         ...settings,
         departments: settings.departments || ['Computer Science', 'Information Systems', 'Information Technology', 'Software Engineering'],
-        gradingWeights: settings.gradingWeights || {
-          advisor: settings.advisorWeight ?? 50,
-          examiner: settings.examinerWeight ?? 50,
-        },
+        // Official St. Mary's forms fix the split at advisor 50 + examiner 50.
+        gradingWeights: { advisor: 50, examiner: 50 },
         allowedFileTypes: Array.isArray(settings.allowedFileTypes) ? settings.allowedFileTypes : ['pdf', 'doc', 'docx', 'txt', 'zip'],
         maxFileSizeMb: settings.maxFileSizeMb ?? 50,
         sessionTimeoutMinutes: settings.sessionTimeoutMinutes ?? 30,

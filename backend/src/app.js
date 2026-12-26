@@ -28,6 +28,7 @@ const aiRoutes = require('./routes/ai');
 const plagiarismRoutes = require('./routes/plagiarism');
 const videoRoutes = require('./routes/video');
 const historicalProjectRoutes = require('./routes/historicalProjects');
+const departmentReportRoutes = require('./routes/departmentReports');
 
 const app = express();
 
@@ -102,6 +103,7 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/plagiarism', plagiarismRoutes);
 app.use('/api/video', videoRoutes);
 app.use('/api/historical-projects', historicalProjectRoutes);
+app.use('/api/department-reports', departmentReportRoutes);
 
 // ── 404 handler ───────────────────────────────────────────────────
 app.use((req, res) => {

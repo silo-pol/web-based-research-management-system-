@@ -291,7 +291,7 @@ export function SystemSettingsPage() {
     const maxLoginAttempts = Number(form.maxLoginAttempts);
     if (![maxFileSizeMb, sessionTimeoutMinutes, maxLoginAttempts].every((value) => Number.isFinite(value) && value > 0)) { toast.error('Numeric settings must be positive values.'); return; }
     setBusy(true);
-    const result = await updateSettings({ ...form, maxFileSizeMb, sessionTimeoutMinutes, maxLoginAttempts, gradingWeights: { advisor: Number(form.gradingWeights.advisor), examiner: Number(form.gradingWeights.examiner) }, allowedFileTypes: form.allowedFileTypes.split(',').map((item) => item.trim().toLowerCase()).filter(Boolean) }, currentUser.id);
+    const result = await updateSettings({ ...form, maxFileSizeMb, sessionTimeoutMinutes, maxLoginAttempts, gradingWeights: { advisor: 50, examiner: 50 }, allowedFileTypes: form.allowedFileTypes.split(',').map((item) => item.trim().toLowerCase()).filter(Boolean) }, currentUser.id);
     setBusy(false);
     if (!result.ok) toast.error(result.error);
     else toast.success('Settings saved to the in-memory prototype.');
@@ -309,9 +309,9 @@ export function SystemSettingsPage() {
         <Field label="Allowed extensions (comma-separated)" htmlFor="file-types"><Input id="file-types" value={form.allowedFileTypes} onChange={update('allowedFileTypes')} /></Field>
       </div></section>
       <section><h2 className="mb-3 text-sm font-semibold">Assessment weighting</h2><div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Advisor maximum marks" htmlFor="advisor-weight"><Input id="advisor-weight" type="number" min="1" max="99" value={form.gradingWeights.advisor} onChange={(event) => setForm((current) => ({ ...current, gradingWeights: { ...current.gradingWeights, advisor: event.target.value, examiner: 100 - Number(event.target.value) } }))} /></Field>
-        <Field label="Examiner maximum marks" htmlFor="examiner-weight"><Input id="examiner-weight" type="number" min="1" max="99" value={form.gradingWeights.examiner} onChange={(event) => setForm((current) => ({ ...current, gradingWeights: { ...current.gradingWeights, examiner: event.target.value, advisor: 100 - Number(event.target.value) } }))} /></Field>
-      </div><p className="mt-2 text-xs text-muted-foreground">The two allocations must total 100. New rubrics must sum to the assigned evaluator maximum.</p></section>
+        <Field label="Advisor maximum marks (OF/SMU/013)" htmlFor="advisor-weight" hint="Attendance 15% + Document 35%"><Input id="advisor-weight" type="number" value={50} disabled readOnly /></Field>
+        <Field label="Examiner maximum marks (OF/UGP/014)" htmlFor="examiner-weight" hint="Presentation 15% + Document 35%"><Input id="examiner-weight" type="number" value={50} disabled readOnly /></Field>
+      </div><p className="mt-2 text-xs text-muted-foreground">Fixed by the official St. Mary&rsquo;s University evaluation forms: advisor 50 + examiner 50 = 100%, with a letter grade. These weights cannot be changed.</p></section>
       <section><h2 className="mb-3 text-sm font-semibold">Backup schedule</h2><div className="grid gap-4 sm:grid-cols-3">
         <Field label="Schedule" htmlFor="backup-schedule"><Select id="backup-schedule" value={form.backupSchedule} onChange={update('backupSchedule')}><option>Daily</option><option>Weekly</option><option>Monthly</option></Select></Field>
         <Field label="Backup time" htmlFor="backup-time"><Input id="backup-time" type="time" value={form.backupTime} onChange={update('backupTime')} /></Field>
